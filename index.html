@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>מירוץ בטלוויזיה – הטלפון הוא ההגה</title>
+<meta name="description" content="משחק מירוץ שמוקרן על הטלוויזיה החכמה, והטלפון משמש כהגה. סורקים קוד ומתחילים לנסוע, בלי התקנה.">
+<meta name="theme-color" content="#111">
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:#111;color:#fff;font-family:system-ui,Arial,sans-serif;overflow:hidden}
+[hidden]{display:none!important}
+button{font-family:inherit;cursor:pointer;border:0}
+
+/* ---------- TV ---------- */
+#cv{position:fixed;inset:0;width:100%;height:100%;display:block}
+.overlay{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center}
+#lobby{background:rgba(10,14,20,.82)}
+#lobby h1{font-size:52px}
+.qr{background:#fff;padding:10px;border-radius:14px;line-height:0}
+.qr svg{width:300px;height:300px}
+.code{font-size:30px}
+.code b{font-size:48px;letter-spacing:10px;color:#ffd23f;direction:ltr;display:inline-block}
+.status{font-size:24px;color:#9fd;min-height:30px}
+.small{font-size:18px;color:#aaa}
+#fsBtn{margin-top:6px;padding:10px 22px;font-size:20px;border-radius:10px;background:#333;color:#fff}
+#fsBtn:focus{outline:3px solid #ffd23f}
+#msg{pointer-events:none}
+#msg .box{background:rgba(0,0,0,.72);padding:28px 46px;border-radius:20px;font-size:40px;line-height:1.4}
+#msg .big{font-size:150px;font-weight:900;color:#ffd23f;text-shadow:0 6px 24px #000}
+
+/* ---------- PAD ---------- */
+#pad{position:fixed;inset:0;user-select:none;-webkit-user-select:none;touch-action:none}
+#join{background:#14181f;padding:20px}
+#join h1{font-size:30px}
+#join p{font-size:18px;color:#bbb}
+#joinBtn{padding:22px 44px;font-size:28px;border-radius:18px;background:#2ecc71;color:#06210f;font-weight:800}
+#ctl{position:fixed;inset:0;background:#14181f}
+.pedal{position:absolute;top:8vh;height:84vh;width:27vw;border-radius:26px;font-size:34px;font-weight:900;color:#fff;touch-action:none}
+#brake{left:3vw;background:#c0392b}
+#gas{right:3vw;background:#27ae60}
+.pedal.on{filter:brightness(1.35);transform:scale(.97)}
+#mid{position:absolute;left:32vw;right:32vw;top:0;bottom:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;touch-action:none}
+#padStatus{font-size:16px;color:#9fd;min-height:20px}
+#wheel{width:23vh;height:23vh;border-radius:50%;border:10px solid #ddd;position:relative;transition:transform .05s linear}
+#wheel:after{content:"";position:absolute;left:50%;top:-4px;width:10px;height:38%;margin-left:-5px;background:#ffd23f;border-radius:5px}
+#info{font-size:20px}
+.row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.btn{padding:12px 18px;font-size:18px;border-radius:12px;background:#333;color:#fff}
+#startBtn{background:#ffd23f;color:#222;font-weight:800;font-size:22px;padding:14px 26px}
+#rotate{background:#14181f;font-size:26px;z-index:5}
+</style>
+</head>
+<body>
+
+<!-- ================= TV ================= -->
+<div id="tv" hidden>
+  <canvas id="cv"></canvas>
+  <div id="lobby" class="overlay">
+    <h1>🏁 מירוץ בטלוויזיה</h1>
+    <div class="qr" id="qr"></div>
+    <div class="code">קוד חדר: <b id="code">----</b></div>
+    <div class="status" id="lobbyStatus">מתחבר לשרת…</div>
+    <div class="small">סורקים את הקוד במצלמה של הטלפון</div>
+    <button id="fsBtn">מסך מלא</button>
+  </div>
+  <div id="msg" class="overlay" hidden></div>
+</div>
+
+<!-- ================= PAD ================= -->
+<div id="pad" hidden>
+  <div id="join" class="overlay">
+    <h1>🎮 הטלפון הוא ההגה</h1>
+    <p>מחזיקים את הטלפון לרוחב, כמו הגה</p>
+    <button id="joinBtn">התחבר</button>
+    <p id="joinStatus"></p>
+  </div>
+  <div id="ctl" hidden>
+    <button class="pedal" id="brake">ברקס</button>
+    <div id="mid">
+      <div id="padStatus">מתחבר…</div>
+      <div id="wheel"></div>
+      <div id="info">&nbsp;</div>
+      <button class="btn" id="startBtn" hidden>התחל מירוץ</button>
+      <div class="row">
+        <button class="btn" id="calBtn">כיול הגה</button>
+        <button class="btn" id="invBtn">הפוך היגוי</button>
+      </div>
+    </div>
+    <button class="pedal" id="gas">גז</button>
+  </div>
+  <div id="rotate" class="overlay" hidden>סובבו את הטלפון לרוחב 🔄</div>
+</div>
+
+<script>
+const PREFIX = 'arnon-tvrace-';
+const LAPS = 3;
+const params = new URLSearchParams(location.search);
+const padCode = params.get('c');
+const $ = id => document.getElementById(id);
+
+if (padCode) initPad(); else initTV();
+
+/* =========================================================
+   TV
+   ========================================================= */
+function initTV(){
+  $('tv').hidden = false;
+  const cv = $('cv'), ctx = cv.getContext('2d');
+  const VW = 1600, VH = 900, TW = 120;
+
+  /* ---- track: closed Catmull-Rom through control points ---- */
+  const CP = [[260,200],[700,140],[1150,160],[1420,260],[1450,470],[1250,560],[1000,500],
+              [820,620],[1000,760],[700,810],[350,760],[180,560],[220,360]];
+  const path = [];
+  for (let i=0;i<CP.length;i++){
+    const p0=CP[(i-1+CP.length)%CP.length],p1=CP[i],p2=CP[(i+1)%CP.length],p3=CP[(i+2)%CP.length];
+    for (let k=0;k<30;k++){
+      const t=k/30,t2=t*t,t3=t2*t;
+      const f=(a,b,c,d)=>0.5*((2*b)+(-a+c)*t+(2*a-5*b+4*c-d)*t2+(-a+3*b-3*c+d)*t3);
+      path.push({x:f(p0[0],p1[0],p2[0],p3[0]), y:f(p0[1],p1[1],p2[1],p3[1])});
+    }
+  }
+  const N = path.length;
+
+  /* ---- canvas scaling + pre-rendered track ---- */
+  let sc=1, ox=0, oy=0;
+  const off = document.createElement('canvas'), octx = off.getContext('2d');
+  function resize(){
+    cv.width = innerWidth; cv.height = innerHeight;
+    sc = Math.min(cv.width/VW, cv.height/VH);
+    ox = (cv.width - VW*sc)/2; oy = (cv.height - VH*sc)/2;
+    off.width = cv.width; off.height = cv.height;
+    drawTrack(octx);
+  }
+  function tracePath(c){ c.beginPath(); path.forEach((p,i)=>i?c.lineTo(p.x,p.y):c.moveTo(p.x,p.y)); c.closePath(); }
+  function drawTrack(c){
+    c.setTransform(1,0,0,1,0,0);
+    c.fillStyle='#2f6b2a'; c.fillRect(0,0,off.width,off.height);
+    c.setTransform(sc,0,0,sc,ox,oy);
+    c.fillStyle='#38803a'; c.fillRect(0,0,VW,VH);
+    c.lineJoin='round'; c.lineCap='round';
+    tracePath(c); c.strokeStyle='#fff'; c.lineWidth=TW+16; c.stroke();
+    tracePath(c); c.strokeStyle='#d63031'; c.setLineDash([22,22]); c.stroke(); c.setLineDash([]);
+    tracePath(c); c.strokeStyle='#555a60'; c.lineWidth=TW; c.stroke();
+    tracePath(c); c.strokeStyle='rgba(255,255,255,.55)'; c.lineWidth=3; c.setLineDash([26,30]); c.stroke(); c.setLineDash([]);
+    // start/finish checkered line
+    const p=path[0], q=path[2], ang=Math.atan2(q.y-p.y,q.x-p.x);
+    c.save(); c.translate(p.x,p.y); c.rotate(ang);
+    const sq=10;
+    for (let r=0;r<2;r++) for (let k=-TW/2;k<TW/2;k+=sq){
+      c.fillStyle=((k/sq+r)&1)?'#000':'#fff'; c.fillRect(r*sq-sq,k,sq,sq);
+    }
+    c.restore();
+  }
+  addEventListener('resize', resize); resize();
+
+  /* ---- game state ---- */
+  const car = {x:0,y:0,a:0,v:0};
+  let state = 'lobby';           // lobby | ready | countdown | race | finished
+  let input = {s:0,g:0,b:0}, lastIn = 0;
+  let idx=0, nextCp=1, lap=0, raceT=0, lapStart=0, lapTimes=[], best=null, cdT=0, wasOff=false;
+  try { best = parseFloat(localStorage.getItem('tvrace-best')) || null; } catch(e){}
+
+  function resetCar(){
+    const p=path[0], q=path[3];
+    car.x=p.x; car.y=p.y; car.a=Math.atan2(q.y-p.y,q.x-p.x); car.v=0;
+    idx=0; nextCp=1; lap=0; raceT=0; lapStart=0; lapTimes=[]; wasOff=false;
+  }
+  resetCar();
+
+  function nearest(){
+    let bi=idx, bd=Infinity;
+    for (let k=-25;k<=25;k++){
+      const i=(idx+k+N)%N, dx=path[i].x-car.x, dy=path[i].y-car.y, d=dx*dx+dy*dy;
+      if (d<bd){bd=d;bi=i;}
+    }
+    if (bd > (TW*3)**2){ // lost: global search
+      for (let i=0;i<N;i++){const dx=path[i].x-car.x,dy=path[i].y-car.y,d=dx*dx+dy*dy; if(d<bd){bd=d;bi=i;}}
+    }
+    return {i:bi, d:Math.sqrt(bd)};
+  }
+
+  function update(dt){
+    if (performance.now()-lastIn > 1000 && !keys.size) input={s:0,g:0,b:0};
+    const k = keyInput();
+    const s = k ? k.s : input.s, g = k ? k.g : input.g, b = k ? k.b : input.b;
+    const canDrive = state==='race';
+    const n = nearest(), prevIdx = idx; idx = n.i;
+    const offT = n.d > TW/2;
+    if (offT && !wasOff && Math.abs(car.v)>120) buzz(60);
+    wasOff = offT;
+
+    if (canDrive){
+      if (g>0) car.v += 540*g*dt;
+      if (b>0) car.v -= (car.v>10 ? 950 : 280)*b*dt;
+    }
+    if (!canDrive || (!g && !b)) car.v -= Math.sign(car.v)*Math.min(Math.abs(car.v), 80*dt);
+    car.v -= car.v*(offT?1.7:0.3)*dt;
+    const maxV = offT?190:580;
+    if (car.v>maxV) car.v += (maxV-car.v)*Math.min(1,5*dt);
+    if (car.v<-170) car.v=-170;
+    const grip = Math.min(1, Math.abs(car.v)/110);
+    const turn = 3.0 - 1.0*Math.min(1,Math.abs(car.v)/580);
+    car.a += s*turn*grip*(car.v>=0?1:-1)*dt;
+    car.x += Math.cos(car.a)*car.v*dt;
+    car.y += Math.sin(car.a)*car.v*dt;
+    // walls
+    if (car.x<18||car.x>VW-18||car.y<18||car.y>VH-18){
+      car.x=Math.max(18,Math.min(VW-18,car.x)); car.y=Math.max(18,Math.min(VH-18,car.y));
+      if (Math.abs(car.v)>60) buzz(150);
+      car.v*=-0.3;
+    }
+
+    if (state==='race'){
+      raceT += dt;
+      // checkpoints at 1/4, 2/4, 3/4 of the loop, then the start line
+      if (nextCp<=3 && Math.abs(idx - Math.floor(N*nextCp/4)) < 14) nextCp++;
+      if (nextCp===4 && prevIdx > N*0.85 && idx < N*0.15){
+        const lt = raceT - lapStart; lapTimes.push(lt); lapStart = raceT; lap++; nextCp=1;
+        if (best===null || lt<best){ best=lt; try{localStorage.setItem('tvrace-best',lt);}catch(e){} }
+        if (lap>=LAPS) finish();
+      }
+    }
+    if (state==='countdown'){
+      cdT -= dt;
+      const shown = Math.ceil(cdT);
+      if (cdT<=0){ state='race'; showMsg('<div class="big">סע!</div>'); setTimeout(()=>{ if(state==='race') hideMsg(); },700); }
+      else showMsg('<div class="big">'+shown+'</div>');
+    }
+  }
+
+  function finish(){
+    state='finished';
+    const tot = lapTimes.reduce((a,b)=>a+b,0);
+    showMsg('<div class="box">🏁 סיום!<br>זמן כולל: '+fmt(tot)+'<br>הקפה הכי טובה: '+fmt(Math.min(...lapTimes))+
+            '<br><span style="font-size:26px;color:#ccc">לחצו "שוב" בטלפון</span></div>');
+    sendState();
+  }
+
+  function startRace(){
+    if (state!=='ready' && state!=='finished') return;
+    resetCar(); state='countdown'; cdT=3; sendState();
+  }
+
+  /* ---- drawing ---- */
+  function draw(){
+    ctx.setTransform(1,0,0,1,0,0);
+    ctx.drawImage(off,0,0);
+    ctx.setTransform(sc,0,0,sc,ox,oy);
+    // car
+    ctx.save(); ctx.translate(car.x,car.y); ctx.rotate(car.a);
+    ctx.fillStyle='rgba(0,0,0,.35)'; ctx.fillRect(-17,-8,38,22);
+    ctx.fillStyle='#111'; ctx.fillRect(-14,-13,10,5); ctx.fillRect(-14,8,10,5); ctx.fillRect(8,-13,10,5); ctx.fillRect(8,8,10,5);
+    ctx.fillStyle='#f1c40f'; ctx.beginPath(); ctx.roundRect(-20,-10,40,20,6); ctx.fill();
+    ctx.fillStyle='#2c3e50'; ctx.fillRect(2,-7,9,14);
+    ctx.fillStyle='#fff'; ctx.fillRect(17,-8,3,4); ctx.fillRect(17,4,3,4);
+    ctx.restore();
+    // HUD
+    if (state==='race'||state==='finished'||state==='countdown'){
+      ctx.fillStyle='rgba(0,0,0,.55)'; ctx.fillRect(VW-430,14,416,120); ctx.fillRect(14,14,300,70);
+      ctx.fillStyle='#fff'; ctx.direction='rtl'; ctx.textAlign='right'; ctx.font='bold 34px system-ui,Arial';
+      ctx.fillText('הקפה '+Math.min(lap+1,LAPS)+' / '+LAPS, VW-34, 58);
+      ctx.font='28px system-ui,Arial';
+      ctx.fillText('זמן: '+fmt(raceT)+'   שיא: '+(best?fmt(best):'—'), VW-34, 110);
+      ctx.direction='ltr'; ctx.textAlign='left'; ctx.font='bold 38px system-ui,Arial';
+      ctx.fillText(Math.round(Math.abs(car.v)/4)+' km/h', 34, 62);
+    }
+  }
+  function fmt(t){ const m=Math.floor(t/60), s=(t%60).toFixed(2).padStart(5,'0'); return m+':'+s; }
+
+  let last=performance.now();
+  function loop(now){
+    const dt=Math.min(0.05,(now-last)/1000); last=now;
+    update(dt); draw(); requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+
+  /* ---- messages ---- */
+  function showMsg(h){ $('msg').innerHTML=h; $('msg').hidden=false; }
+  function hideMsg(){ $('msg').hidden=true; }
+
+  /* ---- keyboard fallback (for testing on a computer) ---- */
+  const keys=new Set();
+  addEventListener('keydown',e=>{
+    keys.add(e.key);
+    if (e.key==='Enter'||e.key===' '){ if(state==='lobby'){ state='ready'; $('lobby').hidden=true; } startRace(); }
+    if (e.key==='f') goFull();
+  });
+  addEventListener('keyup',e=>keys.delete(e.key));
+  function keyInput(){
+    if (!keys.size) return null;
+    return { s:(keys.has('ArrowRight')?1:0)-(keys.has('ArrowLeft')?1:0),
+             g:keys.has('ArrowUp')?1:0, b:keys.has('ArrowDown')?1:0 };
+  }
+  function goFull(){ const d=document.documentElement; (d.requestFullscreen||d.webkitRequestFullscreen||(()=>{})).call(d); }
+  $('fsBtn').onclick=goFull;
+
+  /* ---- networking ---- */
+  let peer=null, conn=null, code='';
+  function setStatus(t){ $('lobbyStatus').textContent=t; }
+  function host(){
+    code = String(Math.floor(1000+Math.random()*9000));
+    peer = new Peer(PREFIX+code);
+    peer.on('open',()=>{
+      $('code').textContent=code;
+      const url = location.origin+location.pathname+'?c='+code;
+      const q = qrcode(0,'M'); q.addData(url); q.make();
+      $('qr').innerHTML = q.createSvgTag(6,2);
+      setStatus('מחכה לשחקן…');
+    });
+    peer.on('error',e=>{
+      if (e.type==='unavailable-id'){ peer.destroy(); host(); return; }
+      if (e.type==='peer-unavailable') return;
+      setStatus('בעיית חיבור ('+e.type+'), מנסה שוב…');
+      if (['network','server-error','socket-error','socket-closed'].includes(e.type)) setTimeout(()=>{ try{peer.reconnect();}catch(_){} },3000);
+    });
+    peer.on('disconnected',()=>setTimeout(()=>{ try{peer.reconnect();}catch(_){} },1500));
+    peer.on('connection',c=>{
+      c.on('open',()=>{
+        if (conn && conn.open){ c.send({t:'full'}); setTimeout(()=>c.close(),400); return; }
+        conn=c; onJoin();
+      });
+      c.on('data',d=>{ if(c===conn) onData(d); });
+      c.on('close',()=>{ if(c===conn){ conn=null; onLeave(); } });
+    });
+  }
+  function onJoin(){
+    $('lobby').hidden=true;
+    if (state==='lobby'){ state='ready'; resetCar(); }
+    showMsg('<div class="box">📱 השחקן מחובר!<br>לחצו "התחל מירוץ" בטלפון</div>');
+    sendState();
+  }
+  function onLeave(){
+    state='lobby'; hideMsg(); $('lobby').hidden=false; setStatus('השחקן התנתק, מחכה לחיבור…'); resetCar();
+  }
+  function onData(d){
+    if (!d||!d.t) return;
+    if (d.t==='in'){ input={s:+d.s||0,g:+d.g||0,b:+d.b||0}; lastIn=performance.now(); }
+    if (d.t==='start') startRace();
+  }
+  function sendState(){
+    if (conn&&conn.open) conn.send({t:'st',st:state,lap:Math.min(lap+1,LAPS),laps:LAPS,v:Math.round(Math.abs(car.v)/4)});
+  }
+  function buzz(ms){ if (conn&&conn.open) conn.send({t:'bz',ms}); }
+  setInterval(sendState,250);
+  host();
+}
+
+/* =========================================================
+   PHONE (controller)
+   ========================================================= */
+function initPad(){
+  $('pad').hidden=false;
+  let peer=null, conn=null, steer=0, gas=0, brk=0, a0=null, raw=null, hasMotion=false, inv=false, tvState='';
+  try{ inv = localStorage.getItem('tvrace-inv')==='1'; }catch(e){}
+
+  const checkRot=()=>{ $('rotate').hidden = innerWidth>=innerHeight || $('ctl').hidden; };
+  addEventListener('resize',checkRot);
+
+  $('joinBtn').onclick = async ()=>{
+    try{ if (typeof DeviceMotionEvent!=='undefined' && DeviceMotionEvent.requestPermission) await DeviceMotionEvent.requestPermission(); }catch(e){}
+    try{ const d=document.documentElement; await (d.requestFullscreen||d.webkitRequestFullscreen).call(d); }catch(e){}
+    try{ await screen.orientation.lock('landscape'); }catch(e){}
+    wake();
+    $('join').hidden=true; $('ctl').hidden=false; checkRot();
+    addEventListener('devicemotion',onMotion);
+    setTimeout(()=>{ if(!hasMotion) setPS('אין חיישן הטיה: גוררים באמצע המסך כדי לנווט'); },2000);
+    connect();
+  };
+
+  async function wake(){ try{ if(navigator.wakeLock) await navigator.wakeLock.request('screen'); }catch(e){} }
+  document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') wake(); });
+
+  function setPS(t){ $('padStatus').textContent=t; }
+
+  /* ---- tilt steering: in-plane rotation of the phone, like a wheel ---- */
+  function onMotion(e){
+    const g=e.accelerationIncludingGravity; if(!g||g.x==null) return;
+    if (Math.hypot(g.x,g.y)<2) return;               // phone lying flat: ignore
+    hasMotion=true; raw=Math.atan2(g.x,g.y);
+    if (a0===null) a0=raw;
+    let d=raw-a0; while(d>Math.PI)d-=2*Math.PI; while(d<-Math.PI)d+=2*Math.PI;
+    let s=-d/(40*Math.PI/180); s=Math.max(-1,Math.min(1,s));
+    if (Math.abs(s)<0.05) s=0;
+    if (inv) s=-s;
+    steer = steer*0.5 + s*0.5;
+    $('wheel').style.transform='rotate('+(steer*90)+'deg)';
+  }
+  $('calBtn').onclick=()=>{ a0=raw; };
+  $('invBtn').onclick=()=>{ inv=!inv; try{localStorage.setItem('tvrace-inv',inv?'1':'0');}catch(e){} };
+
+  /* touch fallback steering in the middle area */
+  const mid=$('mid');
+  mid.addEventListener('pointermove',e=>{
+    if (hasMotion || !e.buttons) return;
+    const r=mid.getBoundingClientRect();
+    steer=Math.max(-1,Math.min(1,(e.clientX-(r.left+r.width/2))/(r.width/2)));
+    $('wheel').style.transform='rotate('+(steer*90)+'deg)';
+  });
+  mid.addEventListener('pointerup',()=>{ if(!hasMotion){ steer=0; $('wheel').style.transform=''; } });
+
+  /* ---- pedals (multi-touch) ---- */
+  function pedal(el,set){
+    const on=e=>{ e.preventDefault(); set(1); el.classList.add('on'); };
+    const offF=()=>{ set(0); el.classList.remove('on'); };
+    el.addEventListener('pointerdown',on);
+    ['pointerup','pointercancel','pointerleave'].forEach(t=>el.addEventListener(t,offF));
+  }
+  pedal($('gas'),v=>gas=v); pedal($('brake'),v=>brk=v);
+  addEventListener('contextmenu',e=>e.preventDefault());
+
+  $('startBtn').onclick=()=>{ if(conn&&conn.open){ conn.send({t:'start'}); if(raw!==null) a0=raw; } };
+
+  /* ---- networking ---- */
+  function connect(){
+    setPS('מתחבר…');
+    peer=new Peer();
+    peer.on('open',openConn);
+    peer.on('error',e=>{
+      if (e.type==='peer-unavailable') setPS('לא נמצא משחק עם הקוד '+padCode+'. בדקו שהטלוויזיה פתוחה.');
+      else setPS('בעיית חיבור ('+e.type+')');
+      setTimeout(()=>{ if(!(conn&&conn.open)) { if(peer.disconnected) try{peer.reconnect();}catch(_){} openConn(); } },3000);
+    });
+  }
+  function openConn(){
+    if (conn&&conn.open) return;
+    conn=peer.connect(PREFIX+padCode,{reliable:false,serialization:'json'});
+    conn.on('open',()=>setPS('מחובר לטלוויזיה ✔'));
+    conn.on('data',d=>{
+      if (!d) return;
+      if (d.t==='full'){ setPS('כבר יש שחקן מחובר במשחק הזה'); return; }
+      if (d.t==='bz' && navigator.vibrate) navigator.vibrate(d.ms||80);
+      if (d.t==='st'){
+        tvState=d.st;
+        $('startBtn').hidden = !(d.st==='ready'||d.st==='finished');
+        $('startBtn').textContent = d.st==='finished' ? 'שוב' : 'התחל מירוץ';
+        $('info').textContent = (d.st==='race'||d.st==='countdown') ? ('הקפה '+d.lap+'/'+d.laps+' · '+d.v+' קמ"ש') : ' ';
+      }
+    });
+    conn.on('close',()=>{ setPS('מנותק, מתחבר שוב…'); setTimeout(openConn,1500); });
+  }
+  setInterval(()=>{
+    if (conn&&conn.open) conn.send({t:'in',s:+steer.toFixed(2),g:gas,b:brk});
+  },33);
+}
+</script>
+</body>
+</html>
