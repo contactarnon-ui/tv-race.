@@ -62,6 +62,15 @@ scene.fog = new THREE.Fog(0x02030a, 300, 1500);
 const camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.5, 4000);
 camera.position.set(0,4,16);
 
+// diagnostics shown on screen: graphics chip name and any shader error
+const gl0 = renderer.getContext();
+let gpu = '?'; try { const di = gl0.getExtension('WEBGL_debug_renderer_info'); gpu = di ? gl0.getParameter(di.UNMASKED_RENDERER_WEBGL) : gl0.getParameter(gl0.RENDERER); } catch(e){}
+let diag = '';
+renderer.debug.onShaderError = (gl, program, vs, fs) => {
+  const log = (gl.getProgramInfoLog(program)||'') + (gl.getShaderInfoLog(fs)||'') + (gl.getShaderInfoLog(vs)||'');
+  diag = 'shader error: ' + log.replace(/\s+/g,' ').slice(0,160);
+};
+let bloomBroken = false, bloomCheck = 0;
 // Many TV graphics chips cannot draw into "half float" buffers, and the glow (bloom) then renders black.
 // Detect that and fall back to ordinary 8-bit buffers.
 const ext = renderer.extensions;
@@ -151,7 +160,7 @@ function applyQuality(){
   pg.setAttribute('color',new THREE.BufferAttribute(P.col,3).setUsage(THREE.DynamicDrawUsage));
   parts=new THREE.Points(pg,new THREE.PointsMaterial({size:0.5,map:dotTex,alphaTest:0.01,vertexColors:true,transparent:true,blending:THREE.AdditiveBlending,depthWrite:false}));
   parts.frustumCulled=false; scene.add(parts);
-  sizeAll();
+  sizeAll(); if (Q.bloom && !bloomBroken) bloomCheck=8;
   toast('איכות: '+Q.name+' · '+N.toLocaleString()+' אסטרואידים');
   sendState();
 }
@@ -279,6 +288,18 @@ function update(dt){
   camera.lookAt(sx*0.85, sy*0.85, -40);
 }
 
+function checkBloom(){
+  const gl=gl0, w=gl.drawingBufferWidth, h=gl.drawingBufferHeight;
+  renderer.setRenderTarget(null);
+  const buf=new Uint8Array(w*h*4); gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,buf);
+  let lit=0; for (let i=0;i<buf.length;i+=16) if (buf[i]+buf[i+1]+buf[i+2]>60) lit++;
+  const err=gl.getError();
+  if (lit < (w*h/4)*0.002){
+    bloomBroken=true; diag=(diag?diag+' · ':'')+'bloom off: empty picture'+(err?' (gl error '+err+')':'');
+    toast('הזוהר לא נתמך בטלוויזיה הזו, ממשיכים בלעדיו',3500);
+  }
+}
+
 /* ================= FPS meter ================= */
 let frames=0, fpsT=0, fps=0, avgFps=0, hist=[];
 function meter(dt){
@@ -287,7 +308,7 @@ function meter(dt){
     avgFps=Math.round(hist.reduce((a,b)=>a+b,0)/hist.length);
     const col=fps>=50?'#5f5':fps>=30?'#ff5':'#f55';
     $('fps').innerHTML='<b style="color:'+col+'">'+fps+' FPS</b><br>avg '+avgFps+' · '+Math.round(innerWidth*Q.scale)+'×'+Math.round(innerHeight*Q.scale)+
-      '<br>'+N.toLocaleString()+' rocks · '+Q.stars.toLocaleString()+' stars · '+Q.lights+' lights'+(Q.bloom?(halfOK?' · bloom':' · bloom 8bit'):'');
+      '<br>'+N.toLocaleString()+' rocks · '+Q.stars.toLocaleString()+' stars · '+Q.lights+' lights'+(Q.bloom?(bloomBroken?' · bloom ✗':halfOK?' · bloom':' · bloom 8bit'):'')+'<br><span style="font-size:.7em;color:#aaa">GPU: '+gpu+(diag?'<br>'+diag:'')+'</span>';
   }
   $('hud').innerHTML='ניקוד: '+Math.round(score)+'<br>מגנים: '+'❤️'.repeat(Math.max(0,shields))+'<br>איכות: '+Q.name;
 }
@@ -296,7 +317,10 @@ let last=performance.now();
 function loop(now){
   const dt=Math.min(0.05,(now-last)/1000); last=now;
   update(dt);
-  if (Q.bloom) composer.render(); else renderer.render(scene,camera);
+  if (Q.bloom && !bloomBroken){
+    composer.render();
+    if (bloomCheck>0 && --bloomCheck===0) checkBloom();
+  } else renderer.render(scene,camera);
   meter((now-last0)/1000); last0=now;
   requestAnimationFrame(loop);
 }

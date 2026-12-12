@@ -399,6 +399,7 @@ function initPad(){
   async function wake(){ try{ if(navigator.wakeLock) await navigator.wakeLock.request('screen'); }catch(e){} }
   document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') wake(); });
 
+  const IOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
   function setPS(t){ $('padStatus').textContent=t; }
 
   /* ---- tilt steering: in-plane rotation of the phone, like a wheel ---- */
@@ -416,7 +417,7 @@ function initPad(){
     // pitch: tilting the top of the phone toward you = nose up
     praw=Math.atan2(g.z||0, Math.hypot(g.x,g.y));
     if (p0===null) p0=praw;
-    let pp=-(praw-p0)/(30*Math.PI/180); pp=Math.max(-1,Math.min(1,pp)); if (Math.abs(pp)<0.06) pp=0;
+    let pp=-(praw-p0)/(30*Math.PI/180)*(IOS?-1:1); pp=Math.max(-1,Math.min(1,pp)); if (Math.abs(pp)<0.06) pp=0;
     pitch = pitch*0.5 + pp*0.5;
     $('wheel').style.transform='rotate('+(steer*90)+'deg)';
   }
