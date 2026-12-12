@@ -41,9 +41,15 @@ button{font-family:inherit;cursor:pointer;border:0}
 #brake{left:3vw;background:#c0392b}
 #gas{right:3vw;background:#27ae60}
 .pedal.on{filter:brightness(1.35);transform:scale(.97)}
-#stick{position:absolute;left:3vw;top:8vh;height:84vh;width:30vw;border-radius:26px;background:#1d2531;touch-action:none}
-#stick:before{content:"";position:absolute;left:50%;top:50%;width:min(26vw,62vh);height:min(26vw,62vh);transform:translate(-50%,-50%);border-radius:50%;border:4px solid #3a4658}
-#knob{position:absolute;left:50%;top:50%;width:min(11vw,26vh);height:min(11vw,26vh);transform:translate(-50%,-50%);border-radius:50%;background:radial-gradient(circle at 35% 35%,#8fb4ff,#2d6cdf);box-shadow:0 6px 18px #000a;pointer-events:none}
+.stk{position:absolute;top:8vh;height:84vh;width:30vw;border-radius:26px;background:#1d2531;touch-action:none}
+#stick{left:3vw}
+#stick2{right:3vw}
+body.dual .stk{width:31vw}
+body.dual #mid{left:34vw;right:34vw}
+.stk .cap{position:absolute;bottom:2vh;left:0;right:0;text-align:center;font-size:15px;color:#9ab;pointer-events:none}
+.stk:before{content:"";position:absolute;left:50%;top:50%;width:min(26vw,62vh);height:min(26vw,62vh);transform:translate(-50%,-50%);border-radius:50%;border:4px solid #3a4658}
+.knb{position:absolute;left:50%;top:50%;width:min(11vw,26vh);height:min(11vw,26vh);transform:translate(-50%,-50%);border-radius:50%;background:radial-gradient(circle at 35% 35%,#8fb4ff,#2d6cdf);box-shadow:0 6px 18px #000a;pointer-events:none}
+#btnRow .btn{font-size:15px;padding:9px 11px}
 #mid{position:absolute;left:32vw;right:32vw;top:0;bottom:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;touch-action:none}
 #padStatus{font-size:16px;color:#9fd;min-height:20px}
 #wheel{width:23vh;height:23vh;border-radius:50%;border:10px solid #ddd;position:relative;transition:transform .05s linear}
@@ -82,7 +88,8 @@ button{font-family:inherit;cursor:pointer;border:0}
   </div>
   <div id="ctl" hidden>
     <button class="pedal" id="brake">ברקס</button>
-    <div id="stick" hidden><div id="knob"></div></div>
+    <div id="stick" class="stk" hidden><div id="knob" class="knb"></div><div class="cap" id="cap1"></div></div>
+    <div id="stick2" class="stk" hidden><div id="knob2" class="knb"></div><div class="cap" id="cap2"></div></div>
     <div id="mid">
       <div id="padStatus">מתחבר…</div>
       <div id="wheel"></div>
@@ -91,9 +98,11 @@ button{font-family:inherit;cursor:pointer;border:0}
         <button class="btn game" data-g="race">🏁 מירוץ</button>
         <button class="btn game" data-g="b52">✈️ B-52</button>
         <button class="btn game" data-g="stress">🚀 אסטרואידים</button>
+        <button class="btn game" data-g="drone">🚁 רחפן</button>
       </div>
       <button class="btn" id="startBtn" hidden>התחל מירוץ</button>
       <button class="btn" id="xBtn" hidden></button>
+      <div class="row" id="btnRow"></div>
       <div class="row">
         <button class="btn" id="calBtn">כיול הגה</button>
         <button class="btn" id="invBtn">הפוך היגוי</button>
@@ -358,6 +367,7 @@ function initTV(){
     if (d.t==='game'){
       if (d.g==='b52'){ location.href='/b52/?room='+code; return; }
       if (d.g==='stress'){ location.href='/stress/?room='+code; return; }
+      if (d.g==='drone'){ location.href='/drone/?room='+code; return; }
       if (d.g==='race' && state==='menu'){ state='ready'; showMsg('<div class="box">🏁 מירוץ<br>לחצו "התחל מירוץ" בטלפון</div>'); sendState(); }
     }
   }
@@ -379,7 +389,7 @@ function initTV(){
    ========================================================= */
 function initPad(){
   $('pad').hidden=false;
-  let ws=null, closedForGood=false, mode='tilt', steer=0, gas=0, brk=0, a0=null, raw=null, p0=null, praw=null, pitch=0, hasMotion=false, inv=false;
+  let ws=null, closedForGood=false, mode='tilt', rx=0, ry=0, btnKey='', steer=0, gas=0, brk=0, a0=null, raw=null, p0=null, praw=null, pitch=0, hasMotion=false, inv=false;
   try{ inv = localStorage.getItem('tvrace-inv')==='1'; }catch(e){}
 
   const checkRot=()=>{ $('rotate').hidden = innerWidth>=innerHeight || $('ctl').hidden; };
@@ -392,7 +402,7 @@ function initPad(){
     wake();
     $('join').hidden=true; $('ctl').hidden=false; checkRot();
     addEventListener('devicemotion',onMotion);
-    setTimeout(()=>{ if(!hasMotion) setPS('אין חיישן הטיה: גוררים באמצע המסך כדי לנווט'); },2000);
+    setTimeout(()=>{ if(!hasMotion && mode==='tilt') setPS('אין חיישן הטיה: גוררים באמצע המסך כדי לנווט'); },2000);
     connect();
   };
 
@@ -448,23 +458,30 @@ function initPad(){
   $('homeBtn').onclick=()=>send({t:'menu'});
   $('xBtn').onclick=()=>send({t:'x'});
 
-  /* ---- on-screen joystick (multi-touch, works together with the fire button) ---- */
-  const stk=$('stick'), knob=$('knob'); let stickId=null;
-  function moveStick(e){
-    const r=stk.getBoundingClientRect(), R=Math.min(r.width,r.height)*0.36;
-    let dx=e.clientX-(r.left+r.width/2), dy=e.clientY-(r.top+r.height/2); const d=Math.hypot(dx,dy);
-    if (d>R){ dx*=R/d; dy*=R/d; }
-    knob.style.transform='translate(calc(-50% + '+dx+'px), calc(-50% + '+dy+'px))';
-    steer=dx/R; pitch=-dy/R;
+  /* ---- on-screen joysticks (multi-touch: both sticks and buttons at once) ---- */
+  function makeStick(stk, knob, cb){
+    let id=null;
+    function move(e){
+      const r=stk.getBoundingClientRect(), R=Math.min(r.width,r.height)*0.36;
+      let dx=e.clientX-(r.left+r.width/2), dy=e.clientY-(r.top+r.height/2); const d=Math.hypot(dx,dy);
+      if (d>R){ dx*=R/d; dy*=R/d; }
+      knob.style.transform='translate(calc(-50% + '+dx+'px), calc(-50% + '+dy+'px))';
+      cb(dx/R, -dy/R);
+    }
+    stk.addEventListener('pointerdown',e=>{ e.preventDefault(); id=e.pointerId; try{stk.setPointerCapture(e.pointerId);}catch(_){} move(e); });
+    stk.addEventListener('pointermove',e=>{ if (e.pointerId===id) move(e); });
+    ['pointerup','pointercancel'].forEach(t=>stk.addEventListener(t,e=>{ if (e.pointerId!==id) return;
+      id=null; knob.style.transform='translate(-50%,-50%)'; cb(0,0); }));
   }
-  stk.addEventListener('pointerdown',e=>{ e.preventDefault(); stickId=e.pointerId; try{stk.setPointerCapture(e.pointerId);}catch(_){} moveStick(e); });
-  stk.addEventListener('pointermove',e=>{ if (e.pointerId===stickId) moveStick(e); });
-  ['pointerup','pointercancel'].forEach(t=>stk.addEventListener(t,e=>{ if (e.pointerId!==stickId) return;
-    stickId=null; steer=0; pitch=0; knob.style.transform='translate(-50%,-50%)'; }));
+  const stk=$('stick'), knob=$('knob');
+  makeStick(stk, knob, (x,y)=>{ steer=x; pitch=y; });
+  makeStick($('stick2'), $('knob2'), (x,y)=>{ rx=x; ry=y; });
   function setMode(m){
-    if (m===mode) return; mode=m; const st=m==='stick';
-    stk.hidden=!st; $('brake').hidden=st; $('wheel').hidden=st; $('calBtn').hidden=st; $('invBtn').hidden=st;
-    steer=0; pitch=0; knob.style.transform='translate(-50%,-50%)'; $('wheel').style.transform='';
+    if (m===mode) return; mode=m; const st=m!=='tilt', dual=m==='dual';
+    stk.hidden=!st; $('stick2').hidden=!dual; $('gas').hidden=dual; document.body.classList.toggle('dual',dual);
+    $('brake').hidden=st; $('wheel').hidden=st; $('calBtn').hidden=st; $('invBtn').hidden=st;
+    steer=0; pitch=0; rx=0; ry=0; gas=0;
+    document.querySelectorAll('.knb').forEach(k=>k.style.transform='translate(-50%,-50%)'); $('wheel').style.transform='';
   }
   document.querySelectorAll('.game').forEach(b=>b.onclick=()=>{ send({t:'game',g:b.dataset.g}); if(raw!==null){ a0=raw; p0=praw; } });
   // re-zero the wheel whenever the phone flips orientation
@@ -485,7 +502,11 @@ function initPad(){
       if (d.t==='tvback'){ setPS('מחובר לטלוויזיה ✔'); return; }
       if (d.t==='bz' && navigator.vibrate) navigator.vibrate(d.ms||80);
       if (d.t==='st'){
-        setMode(d.ctl==='stick'?'stick':'tilt');
+        setMode(d.ctl==='stick'||d.ctl==='dual'?d.ctl:'tilt');
+        $('cap1').textContent=(d.sticks&&d.sticks[0])||''; $('cap2').textContent=(d.sticks&&d.sticks[1])||'';
+        const bk=JSON.stringify(d.btns||[]);
+        if (bk!==btnKey){ btnKey=bk; const row=$('btnRow'); row.innerHTML='';
+          (d.btns||[]).forEach(b=>{ const e=document.createElement('button'); e.className='btn'; e.textContent=b.label; e.onclick=()=>send({t:'btn',id:b.id}); row.appendChild(e); }); }
         $('xBtn').hidden = !d.x; if (d.x) $('xBtn').textContent = d.x;
         $('games').hidden = d.st!=='menu';
         $('homeBtn').hidden = d.st==='menu';
@@ -505,7 +526,7 @@ function initPad(){
   // controls: sent on change (max ~30/s) plus a heartbeat every 400ms
   let lastSent='', lastT=0;
   setInterval(()=>{
-    const m={t:'in',s:+steer.toFixed(2),p:+pitch.toFixed(2),g:gas,b:brk}, k=m.s+'|'+m.p+'|'+m.g+'|'+m.b, now=Date.now();
+    const m={t:'in',s:+steer.toFixed(2),p:+pitch.toFixed(2),u:+rx.toFixed(2),v:+ry.toFixed(2),g:gas,b:brk}, k=m.s+'|'+m.p+'|'+m.u+'|'+m.v+'|'+m.g+'|'+m.b, now=Date.now();
     if (k!==lastSent || now-lastT>400){ send(m); lastSent=k; lastT=now; }
   },33);
 }

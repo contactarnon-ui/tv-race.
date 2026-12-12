@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>רחפן בטלוויזיה – שני ג'ויסטיקים בטלפון</title>
+<meta name="description" content="מטיסים רחפן מעל עיר ונוף בתלת־ממד על מסך הטלוויזיה, והטלפון משמש כשלט עם שני ג'ויסטיקים. נוחתים על מנחתים בגגות.">
+<style>
+:root{--ui:rgba(10,20,30,.55);--acc:#ffcf3a}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#7fb6e0;font-family:system-ui,"Segoe UI",Arial,sans-serif;color:#fff}
+canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block}
+#pip{position:fixed;border:3px solid rgba(255,255,255,.85);border-radius:10px;box-shadow:0 4px 18px rgba(0,0,0,.35);z-index:4;pointer-events:none}
+#pip .lbl{position:absolute;top:6px;right:8px;font-size:min(15px,2.2vh);font-weight:700;background:var(--ui);padding:3px 8px;border-radius:6px;display:flex;align-items:center;gap:6px}
+#pip .rec{width:9px;height:9px;border-radius:50%;background:#ff3b3b;animation:bl 1s infinite}
+#pip .cross{position:absolute;left:50%;top:50%;width:26px;height:26px;margin:-13px 0 0 -13px;border:2px solid rgba(255,255,255,.7);border-radius:50%}
+@keyframes bl{50%{opacity:.2}}
+#hud{position:fixed;top:2vh;right:2vw;background:var(--ui);border-radius:12px;padding:1.2vh 1.4vw;font-size:min(22px,3vh);line-height:1.5;z-index:4}
+#hud b{color:var(--acc);font-variant-numeric:tabular-nums}
+#tgt{position:fixed;left:0;top:0;z-index:3;white-space:nowrap;font:800 min(18px,2.6vh) system-ui,Arial,sans-serif;color:#222;background:var(--acc);padding:4px 10px;border-radius:10px;box-shadow:0 2px 8px rgba(0,0,0,.4);display:none;will-change:transform}
+#tgt::after{content:"";position:absolute;left:50%;bottom:-7px;margin-left:-7px;border:7px solid transparent;border-bottom:0;border-top-color:var(--acc)}
+#toast{position:fixed;left:50%;bottom:6vh;transform:translateX(-50%);background:var(--ui);padding:1vh 2vw;border-radius:12px;font-weight:700;font-size:min(28px,3.6vh);opacity:0;transition:opacity .3s;z-index:25;white-space:nowrap}
+#msg{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;z-index:20}
+#msg .box{background:rgba(0,0,0,.7);padding:3vh 4vw;border-radius:20px;font-size:min(36px,4.4vh);text-align:center;line-height:1.45}
+</style>
+<script type="importmap">{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="tgt"></div>
+<div id="pip"><div class="cross"></div><div class="lbl"><i class="rec"></i><span id="pipName">מצלמת הרחפן</span></div></div>
+<div id="hud">
+  גובה מעל הקרקע: <b id="hAgl">0</b> מ'<br>
+  מהירות: <b id="hSpd">0</b> קמ"ש<br>
+  מרחק למנחת: <b id="hTgt">–</b><br>
+  מנחתים: <b id="hScore">0</b> · <span id="hState">על הקרקע</span>
+</div>
+<div id="toast"></div>
+<div id="msg"></div>
+
+<script type="module">
+import * as THREE from 'three';
+import { Sky } from 'three/addons/objects/Sky.js';
+
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const rnd = (a, b) => a + Math.random() * (b - a);
+let toastT = 0; function toast(s, ms) { const t = $('toast'); t.textContent = s; t.style.opacity = 1; clearTimeout(toastT); toastT = setTimeout(() => t.style.opacity = 0, ms || 2000); }
+const params = new URLSearchParams(location.search);
+const code = (params.get('room') || '').replace(/\D/g, '').slice(0, 4);
+if (code.length !== 4) location.href = '/';
+const WS_URL = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws?role=tv&room=' + code;
+
+/* ================= renderer, sky, light ================= */
+const canvas = $('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+renderer.setPixelRatio(1);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.55;
+const scene = new THREE.Scene();
+const FOG = 0xaecbe6;
+scene.fog = new THREE.Fog(FOG, 1300, 5200);
+const sky = new Sky(); sky.scale.setScalar(5000); scene.add(sky);
+const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(40), THREE.MathUtils.degToRad(205));
+{ const u = sky.material.uniforms; u.turbidity.value = 1.6; u.rayleigh.value = 2.4; u.mieCoefficient.value = 0.004; u.mieDirectionalG.value = 0.8; u.sunPosition.value.copy(sunDir); }
+// blend the bottom of the sky into the fog colour (no hard horizon)
+sky.material.uniforms.fogC = { value: new THREE.Color(FOG) };
+sky.material.fragmentShader = sky.material.fragmentShader.replace('uniform vec3 up;', 'uniform vec3 up;\nuniform vec3 fogC;').replace('gl_FragColor = vec4( retColor, 1.0 );', 'retColor = mix( fogC*0.62, retColor, smoothstep( -0.02, 0.18, direction.y ) );\n\t\t\tgl_FragColor = vec4( retColor, 1.0 );');
+const sun = new THREE.DirectionalLight(0xfff1dc, 3.4); scene.add(sun, sun.target);
+const hemi = new THREE.HemisphereLight(0xcfe2ff, 0x5a6650, 1.7); scene.add(hemi);
+
+/* ================= world: hills, mountains, a lake and a city (all built in code) ================= */
+const CITY = 450, CELL = 60, NC = Math.floor(CITY * 2 / CELL);   // 15 x 15 blocks
+const LAKE = { x: 950, z: -750 };
+function terrainH(x, z) {
+  const r = Math.hypot(x, z);
+  let h = 10 + 16 * Math.sin(x * 0.004) * Math.cos(z * 0.0035) + 9 * Math.sin(x * 0.011 + 1) * Math.sin(z * 0.009 + 2) + 3 * Math.sin((x - z) * 0.03);
+  h += Math.pow(Math.max(0, r - 1150), 1.35) * 0.05;               // mountains around the edge
+  const ld = Math.hypot(x - LAKE.x, (z - LAKE.z) * 1.3), k = 1 - sstep(150, 290, ld);
+  h = h * (1 - k) - 12 * k;                                           // the lake
+  const f = sstep(CITY + 20, CITY + 260, Math.max(Math.abs(x), Math.abs(z)));
+  return h * f + 0.5 * (1 - f);                                       // flat ground under the city
+}
+const WATER_Y = -2;
+{
+  const SIZE = 5200, SEG = 220;
+  const g = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG); g.rotateX(-Math.PI / 2);
+  const p = g.attributes.position, col = new Float32Array(p.count * 3), c = new THREE.Color();
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), z = p.getZ(i), y = terrainH(x, z); p.setY(i, y);
+    if (y < WATER_Y + 1.5) c.setRGB(.74, .69, .52);
+    else if (y < 90) c.setRGB(.33 + Math.random() * .03, .52 + Math.random() * .04, .24);
+    else if (y < 220) c.setRGB(.38, .45, .27);
+    else if (y < 420) c.setRGB(.47, .42, .36);
+    else c.setRGB(.93, .94, .96);
+    col.set([c.r, c.g, c.b], i * 3);
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.computeVertexNormals();
+  scene.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true })));
+  const w = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), new THREE.MeshLambertMaterial({ color: 0x3b7bb5, transparent: true, opacity: 0.86 }));
+  w.rotation.x = -Math.PI / 2; w.position.y = WATER_Y; scene.add(w);
+}
+
+// streets: one painted texture over the whole city
+{
+  const [cv, x] = (() => { const c = document.createElement('canvas'); c.width = c.height = 1024; return [c, c.getContext('2d')]; })();
+  const s = 1024 / (CITY * 2), road = 16 * s;
+  x.fillStyle = '#9b9a93'; x.fillRect(0, 0, 1024, 1024);
+  x.fillStyle = '#3c3f44';
+  for (let i = 0; i <= NC; i++) { const p = i * CELL * s - road / 2; x.fillRect(p, 0, road, 1024); x.fillRect(0, p, 1024, road); }
+  x.strokeStyle = '#e8e2a0'; x.lineWidth = 1.2; x.setLineDash([6, 6]);
+  for (let i = 0; i <= NC; i++) { const p = i * CELL * s; x.beginPath(); x.moveTo(p, 0); x.lineTo(p, 1024); x.stroke(); x.beginPath(); x.moveTo(0, p); x.lineTo(1024, p); x.stroke(); }
+  const mid = Math.floor(NC / 2); x.fillStyle = '#4f8a3a'; x.fillRect(mid * CELL * s + road / 2, mid * CELL * s + road / 2, CELL * s - road, CELL * s - road);   // the park
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(CITY * 2 + 16, CITY * 2 + 16), new THREE.MeshLambertMaterial({ map: t }));
+  m.rotation.x = -Math.PI / 2; m.position.y = 0.56; scene.add(m);
+}
+
+// buildings: one instanced mesh, windows drawn by the shader from world position
+const B = [];   // per cell: {x,z,w,d,h} or null
+{
+  const mid = Math.floor(NC / 2), list = [];
+  for (let j = 0; j < NC; j++) for (let i = 0; i < NC; i++) {
+    const cx = -CITY + CELL / 2 + i * CELL, cz = -CITY + CELL / 2 + j * CELL;
+    if (i === mid && j === mid) { B.push(null); continue; }            // park with the first landing pad
+    const r = Math.hypot(cx, cz), w = rnd(26, 42), d = rnd(26, 42);
+    const h = 12 + rnd(0, 26) + 170 * Math.exp(-((r / 230) ** 2)) * rnd(0.4, 1);
+    const b = { x: cx + rnd(-3, 3), z: cz + rnd(-3, 3), w, d, h }; B.push(b); list.push(b);
+  }
+  const geo = new THREE.BoxGeometry(1, 1, 1); geo.translate(0, 0.5, 0);
+  const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  mat.onBeforeCompile = sh => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWp; varying vec3 vWn;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        mat4 mI = modelMatrix;
+        #ifdef USE_INSTANCING
+          mI = modelMatrix * instanceMatrix;
+        #endif
+        vWp = (mI * vec4(position, 1.0)).xyz; vWn = normalize(mat3(mI) * normal);`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vWp; varying vec3 vWn;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        float side = 1.0 - step(0.5, abs(vWn.y));
+        float u = abs(vWn.x) > 0.5 ? vWp.z : vWp.x;
+        float win = side * step(0.32, fract(u / 3.3)) * step(0.28, fract(vWp.y / 3.6)) * step(3.0, vWp.y);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.42, 0.52), win * 0.55);
+        diffuseColor.rgb *= 1.0 - (1.0 - side) * 0.3;`);
+  };
+  const im = new THREE.InstancedMesh(geo, mat, list.length), m4 = new THREE.Matrix4(), c = new THREE.Color();
+  const PAL = [0xd8d2c4, 0xc9c3b6, 0xb7c3cc, 0xe2d6bd, 0xa9b4bd, 0xcdb9a3, 0x9fb1c0, 0xdedede];
+  list.forEach((b, k) => { m4.makeScale(b.w, b.h, b.d); m4.setPosition(b.x, 0.5, b.z); im.setMatrixAt(k, m4); im.setColorAt(k, c.set(PAL[k % PAL.length])); });
+  scene.add(im);
+}
+function buildingAt(x, z) {
+  const i = Math.floor((x + CITY) / CELL), j = Math.floor((z + CITY) / CELL);
+  if (i < 0 || j < 0 || i >= NC || j >= NC) return null;
+  const b = B[j * NC + i]; if (!b) return null;
+  return Math.abs(x - b.x) < b.w / 2 && Math.abs(z - b.z) < b.d / 2 ? b : null;
+}
+
+// trees and clouds
+{
+  const tg = new THREE.ConeGeometry(3.2, 11, 6); tg.translate(0, 7.5, 0);
+  const trunk = new THREE.CylinderGeometry(0.5, 0.6, 3, 5); trunk.translate(0, 1.5, 0);
+  const N = 1600, crowns = new THREE.InstancedMesh(tg, new THREE.MeshLambertMaterial({ color: 0x2f6a2c }), N), trunks = new THREE.InstancedMesh(trunk, new THREE.MeshLambertMaterial({ color: 0x6a4a30 }), N), m4 = new THREE.Matrix4();
+  let n = 0;
+  for (let k = 0; k < 9000 && n < N; k++) {
+    const x = rnd(-2300, 2300), z = rnd(-2300, 2300), y = terrainH(x, z);
+    if (Math.max(Math.abs(x), Math.abs(z)) < CITY + 40 || y < WATER_Y + 1.5 || y > 260) continue;
+    const s = rnd(0.7, 1.6); m4.makeScale(s, s, s); m4.setPosition(x, y - 0.3, z); crowns.setMatrixAt(n, m4); trunks.setMatrixAt(n, m4); n++;
+  }
+  // a few trees in the park
+  const mid = Math.floor(NC / 2), px = -CITY + CELL / 2 + mid * CELL, pz = px;
+  for (let k = 0; k < 14 && n < N; k++) { const a = k / 14 * Math.PI * 2; m4.makeScale(0.8, 0.8, 0.8); m4.setPosition(px + Math.cos(a) * 17, 0.5, pz + Math.sin(a) * 17); crowns.setMatrixAt(n, m4); trunks.setMatrixAt(n, m4); n++; }
+  crowns.count = trunks.count = n; scene.add(crowns, trunks);
+  const cg = new THREE.IcosahedronGeometry(1, 1), cl = new THREE.InstancedMesh(cg, new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 }), 30), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3();
+  for (let i = 0; i < 30; i++) { p.set(rnd(-2500, 2500), rnd(380, 560), rnd(-2500, 2500)); sc.set(rnd(60, 140), rnd(18, 30), rnd(50, 110)); m4.compose(p, q, sc); cl.setMatrixAt(i, m4); }
+  scene.add(cl);
+}
+
+// landing pad (moves from roof to roof)
+const padTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d');
+  x.fillStyle = '#2b2f33'; x.beginPath(); x.arc(64, 64, 63, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = '#ffcf3a'; x.lineWidth = 8; x.beginPath(); x.arc(64, 64, 52, 0, Math.PI * 2); x.stroke();
+  x.fillStyle = '#fff'; x.font = 'bold 70px Arial'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('H', 64, 68);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
+const pad = new THREE.Mesh(new THREE.CircleGeometry(6, 32), new THREE.MeshLambertMaterial({ map: padTex, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }));
+pad.rotation.x = -Math.PI / 2; scene.add(pad);
+const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 60, 8, 1, true), new THREE.MeshBasicMaterial({ color: 0xffcf3a, transparent: true, opacity: 0.35, depthWrite: false }));
+scene.add(beacon);
+const TGT = { x: 0, z: 0, y: 0 };
+const mid0 = Math.floor(NC / 2), PARK = { x: -CITY + CELL / 2 + mid0 * CELL, z: -CITY + CELL / 2 + mid0 * CELL };
+function setTarget(x, z, y) { TGT.x = x; TGT.z = z; TGT.y = y; pad.position.set(x, y + 0.06, z); beacon.position.set(x, y + 30, z); }
+function newTarget() {
+  const pool = B.filter(b => b && b.h > 30 && Math.hypot(b.x - S.pos.x, b.z - S.pos.z) > 120);
+  const b = pool[Math.floor(Math.random() * pool.length)] || B.find(b => b);
+  setTarget(b.x, b.z, b.h);
+}
+
+/* ================= drone (same model as the lab) ================= */
+const drone = new THREE.Group(); scene.add(drone);
+const body = new THREE.Group(); drone.add(body);
+const rotors = [];
+(function () {
+  const dark = new THREE.MeshStandardMaterial({ color: '#2b2f35', roughness: 0.45, metalness: 0.3 }), grey = new THREE.MeshStandardMaterial({ color: '#d9dde2', roughness: 0.35, metalness: 0.1 }), acc = new THREE.MeshStandardMaterial({ color: '#ffb000', roughness: 0.4 });
+  const shell = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.1, 0.48), grey); body.add(shell);
+  const top = new THREE.Mesh(new THREE.SphereGeometry(0.17, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), grey); top.scale.set(1, 0.45, 1.35); top.position.y = 0.05; body.add(top);
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.02, 0.1), acc); stripe.position.set(0, 0.03, -0.18); body.add(stripe);
+  const batt = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.06, 0.3), dark); batt.position.set(0, 0.07, 0.08); body.add(batt);
+  [[1, -1], [-1, -1], [1, 1], [-1, 1]].forEach(([sx, sz], i) => {
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.035, 0.38), dark); arm.position.set(sx * 0.17, 0, sz * 0.2); arm.rotation.y = Math.atan2(sx, sz); body.add(arm);
+    const motor = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.045, 0.07, 12), dark); motor.position.set(sx * 0.31, 0.03, sz * 0.36); body.add(motor);
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.12, 6), dark); leg.position.set(sx * 0.31, -0.06, sz * 0.36); body.add(leg);
+    const led = new THREE.Mesh(new THREE.SphereGeometry(0.018, 8, 6), new THREE.MeshBasicMaterial({ color: sz < 0 ? (sx < 0 ? 0xff2020 : 0x20ff40) : 0xffffff })); led.position.set(sx * 0.31, -0.01, sz * 0.36 + sz * 0.045); body.add(led);
+    const rot = new THREE.Group(); rot.position.set(sx * 0.31, 0.075, sz * 0.36);
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.005, 0.03), new THREE.MeshStandardMaterial({ color: '#1d1f22', roughness: 0.5 })); rot.add(blade);
+    const b2 = blade.clone(); b2.rotation.y = Math.PI / 2; rot.add(b2);
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(0.15, 24), new THREE.MeshBasicMaterial({ color: 0x222222, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false })); disc.rotation.x = -Math.PI / 2; rot.add(disc);
+    rot.userData = { dir: (i === 0 || i === 3) ? 1 : -1, blade, b2, disc }; body.add(rot); rotors.push(rot);
+  });
+})();
+const gimbal = new THREE.Group(); gimbal.position.set(0, -0.08, -0.2); body.add(gimbal);
+{
+  const cam = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.07, 0.08), new THREE.MeshStandardMaterial({ color: '#1b1d20', roughness: 0.4, metalness: 0.4 })); gimbal.add(cam);
+  const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.03, 0.03, 16), new THREE.MeshStandardMaterial({ color: '#203a55', roughness: 0.1, metalness: 0.8 })); lens.rotation.x = Math.PI / 2; lens.position.z = -0.05; gimbal.add(lens);
+}
+const blob = new THREE.Mesh(new THREE.CircleGeometry(0.45, 20), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }));
+blob.rotation.x = -Math.PI / 2; blob.renderOrder = 2; scene.add(blob);
+
+const chaseCam = new THREE.PerspectiveCamera(60, 1, 0.1, 6500);
+const droneCam = new THREE.PerspectiveCamera(72, 16 / 9, 0.1, 6500);
+let mainIsDrone = false;
+
+/* ================= state ================= */
+const S = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, yawRate: 0, pitch: 0, roll: 0, spin: 0, landed: true, tilt: -15, prev: new THREE.Vector3() };
+const CEIL = 800;
+let turbo = false, score = 0;
+
+function groundAt(x, z, y) {     // the ground under the drone: a roof counts when the drone is above it
+  const b = buildingAt(x, z);
+  if (b && (y === undefined || y >= b.h - 0.6)) return b.h;
+  return Math.max(terrainH(x, z), 0.5);
+}
+function placeStart() {
+  S.pos.set(PARK.x, 0.63, PARK.z + 18); S.yaw = 0; S.vel.set(0, 0, 0); S.landed = true; S.prev.copy(S.pos);
+  setTarget(PARK.x, PARK.z, 0.5);
+  chaseCam.position.set(S.pos.x, S.pos.y + 1.6, S.pos.z + 5); chaseCam.lookAt(S.pos.x, S.pos.y + 0.3, S.pos.z - 2);
+  updateDroneVisual();
+}
+const tmpV = new THREE.Vector3();
+function updateDroneVisual() {
+  drone.position.copy(S.pos); drone.rotation.set(0, S.yaw, 0); body.rotation.set(S.pitch, 0, S.roll);
+  const tiltR = THREE.MathUtils.degToRad(S.tilt); gimbal.rotation.set(tiltR - S.pitch, 0, -S.roll);
+  gimbal.updateWorldMatrix(true, false); gimbal.getWorldPosition(tmpV); droneCam.position.copy(tmpV);
+  droneCam.rotation.set(tiltR, S.yaw, 0, 'YXZ'); droneCam.updateProjectionMatrix();
+}
+
+/* ================= input: phone (two joysticks) or keyboard ================= */
+let input = { s: 0, p: 0, u: 0, v: 0 }, lastIn = 0;
+const dz = a => Math.sign(a) * Math.max(0, (Math.abs(a) - 0.08) / 0.92);
+const keys = {};
+addEventListener('keydown', e => { keys[e.code] = 1; if (e.code === 'KeyT') btn('turbo'); if (e.code === 'KeyV') btn('view'); if (e.code === 'KeyC') btn('tilt'); if (e.code === 'Escape') location.href = '/?room=' + code; });
+addEventListener('keyup', e => { keys[e.code] = 0; });
+function getInput() {
+  const k = c => keys[c] ? 1 : 0;
+  if (performance.now() - lastIn > 1000) input = { s: 0, p: 0, u: 0, v: 0 };
+  const kt = k('KeyW') - k('KeyS'), ky = k('KeyD') - k('KeyA'), kf = k('ArrowUp') - k('ArrowDown'), ks = k('ArrowRight') - k('ArrowLeft');
+  return { thr: kt || dz(input.p), yaw: ky || dz(input.s), fwd: kf || dz(input.v), side: ks || dz(input.u) };
+}
+function btn(id) {
+  if (id === 'turbo') { turbo = !turbo; toast(turbo ? '🚀 מהירות גבוהה – עד 160 קמ״ש' : '🐢 מהירות רגילה'); }
+  if (id === 'view') { mainIsDrone = !mainIsDrone; $('pipName').textContent = mainIsDrone ? 'מצלמת מעקב' : 'מצלמת הרחפן'; }
+  if (id === 'tilt') { S.tilt = S.tilt > -45 ? -90 : -15; toast(S.tilt === -90 ? '🎥 המצלמה מסתכלת למטה' : '🎥 המצלמה מסתכלת קדימה'); }
+  if (id === 'reset') { placeStart(); toast('חזרה לפארק'); }
+  sendState();
+}
+
+/* ================= flying (same feel as the lab) ================= */
+const MAXYAW = 1.6;
+let frame = 0, bumpT = 0;
+function step(dt) {
+  S.prev.copy(S.pos);
+  const I = getInput();
+  const MAXH = turbo ? 45 : 14, MAXV = turbo ? 12 : 5;
+  S.yawRate += (I.yaw * -MAXYAW - S.yawRate) * (1 - Math.exp(-6 * dt));
+  if (!S.landed) S.yaw += S.yawRate * dt;
+  const fx = -Math.sin(S.yaw), fz = -Math.cos(S.yaw), rx = Math.cos(S.yaw), rz = -Math.sin(S.yaw);
+  if (S.landed && I.thr > 0.15) { S.landed = false; toast('המראה!'); }
+  if (!S.landed) {
+    const tx = (fx * I.fwd + rx * I.side) * MAXH, tz = (fz * I.fwd + rz * I.side) * MAXH, ty = I.thr * MAXV;
+    const kh = 1 - Math.exp(-(turbo ? 1.2 : 1.8) * dt), kv = 1 - Math.exp(-3 * dt);
+    S.vel.x += (tx - S.vel.x) * kh; S.vel.z += (tz - S.vel.z) * kh; S.vel.y += (ty - S.vel.y) * kv;
+    const t = performance.now() / 1000; S.vel.x += Math.sin(t * 0.7) * 0.05 * dt; S.vel.z += Math.cos(t * 0.53) * 0.05 * dt;
+  } else S.vel.multiplyScalar(0.8);
+  S.pos.addScaledVector(S.vel, dt);
+  // walls of buildings are solid: bounce back
+  const bNow = buildingAt(S.pos.x, S.pos.z);
+  if (bNow && S.pos.y < bNow.h - 0.6) {
+    if (!buildingAt(S.prev.x, S.prev.z) || S.prev.y >= bNow.h - 0.6) {
+      S.pos.x = S.prev.x; S.pos.z = S.prev.z; if (S.prev.y >= bNow.h - 0.6) S.pos.y = Math.max(S.pos.y, bNow.h);
+      const sp = S.vel.length(); S.vel.x *= -0.25; S.vel.z *= -0.25;
+      if (sp > 2.5 && performance.now() > bumpT) { bumpT = performance.now() + 1200; toast('💥 בום! פגעת בבניין'); buzz(300); }
+    } else S.pos.y = bNow.h;                         // stuck inside: pop out on the roof
+  }
+  const gh = groundAt(S.pos.x, S.pos.z, S.pos.y);
+  if (S.pos.y - gh > CEIL) { S.pos.y = gh + CEIL; S.vel.y = Math.min(0, S.vel.y); if (frame % 90 === 0) toast('זה הגובה המקסימלי'); }
+  if (Math.hypot(S.pos.x, S.pos.z) > 2400) { const k = 2400 / Math.hypot(S.pos.x, S.pos.z); S.pos.x *= k; S.pos.z *= k; S.vel.x *= 0.5; S.vel.z *= 0.5; if (frame % 90 === 0) toast('קצה האזור'); }
+  const floor = gh + 0.13;
+  if (S.pos.y < floor) {
+    S.pos.y = floor; if (S.vel.y < 0) S.vel.y = 0;
+    if (I.thr <= 0.05 && S.vel.length() < 3 && !S.landed) {
+      S.landed = true;
+      const onPad = Math.hypot(S.pos.x - TGT.x, S.pos.z - TGT.z) < 6.5 && Math.abs(gh - TGT.y) < 1;
+      if (onPad) { score++; buzz(150); toast('🎉 נחיתה על המנחת! מנחת חדש על גג'); newTarget(); }
+      else toast(gh > 3 && buildingAt(S.pos.x, S.pos.z) ? 'נחיתה על גג!' : 'נחיתה');
+    }
+  }
+  if (S.pos.y < WATER_Y + 0.2 && gh < WATER_Y) { toast('💦 הרחפן נפל למים'); buzz(400); placeStart(); return; }
+  // tilt visuals
+  const lf = S.vel.x * fx + S.vel.z * fz, lsd = S.vel.x * rx + S.vel.z * rz;
+  const tp = S.landed ? 0 : -lf / MAXH * 0.35, tr = S.landed ? 0 : -lsd / MAXH * 0.35;
+  S.pitch += (tp - S.pitch) * (1 - Math.exp(-5 * dt)); S.roll += (tr - S.roll) * (1 - Math.exp(-5 * dt));
+  updateDroneVisual();
+  // rotors
+  const power = S.landed ? 0 : 0.65 + Math.abs(I.thr) * 0.25 + Math.min(1, Math.hypot(lf, lsd) / MAXH) * 0.2;
+  S.spin += power * 60 * dt;
+  rotors.forEach(r => { const u = r.userData; r.rotation.y = S.spin * u.dir; const fast = power > 0.3; u.blade.visible = u.b2.visible = !fast; u.disc.material.opacity = fast ? 0.35 : 0; });
+  // blob shadow
+  const agl = S.pos.y - floor;
+  blob.position.set(S.pos.x, floor - 0.08, S.pos.z); blob.material.opacity = Math.max(0, 0.4 - agl * 0.02); blob.scale.setScalar(1 + agl * 0.04); blob.visible = blob.material.opacity > 0.01;
+  // chase camera (kept above the ground and the roofs)
+  const cd = turbo ? 7 : 5;
+  const want = new THREE.Vector3(S.pos.x - fx * cd, S.pos.y + 1.6, S.pos.z - fz * cd);
+  chaseCam.position.lerp(want, 1 - Math.exp(-4 * dt));
+  const ch = groundAt(chaseCam.position.x, chaseCam.position.z, chaseCam.position.y);
+  if (chaseCam.position.y < ch + 0.8) chaseCam.position.y = ch + 0.8;
+  chaseCam.lookAt(S.pos.x + fx * 2, S.pos.y + 0.3, S.pos.z + fz * 2);
+  // HUD
+  $('hAgl').textContent = Math.max(0, agl).toFixed(agl < 10 ? 1 : 0);
+  $('hSpd').textContent = Math.round(S.vel.length() * 3.6);
+  $('hState').textContent = S.landed ? 'על הקרקע' : (agl < 1 ? 'מרחף נמוך' : 'בטיסה');
+  $('hScore').textContent = score;
+}
+
+/* ================= target tag + distance ================= */
+const tgtEl = $('tgt'), _tv = new THREE.Vector3();
+const fmtD = d => d < 1000 ? Math.round(d) + ' מ׳' : (d / 1000).toFixed(1) + ' ק״מ';
+function targetTick(cam) {
+  const d = Math.hypot(TGT.x - S.pos.x, TGT.z - S.pos.z);
+  $('hTgt').textContent = fmtD(d);
+  beacon.material.opacity = 0.2 + 0.2 * Math.sin(performance.now() / 300);
+  _tv.set(TGT.x, TGT.y + 8, TGT.z).project(cam);
+  if (d < 8 || _tv.z > 1 || Math.abs(_tv.x) > 1.1 || Math.abs(_tv.y) > 1.1) { tgtEl.style.display = 'none'; return; }
+  const x = (_tv.x + 1) / 2 * W, y = (1 - _tv.y) / 2 * H;
+  tgtEl.textContent = '🎯 מנחת · ' + fmtD(d);
+  tgtEl.style.display = 'block'; tgtEl.style.transform = `translate(${x.toFixed(1)}px,${(y - 10).toFixed(1)}px) translate(-50%,-100%)`;
+}
+
+/* ================= layout ================= */
+const pipEl = $('pip');
+let W = 0, H = 0, pipR = { x: 0, y: 0, w: 0, h: 0 };
+function layout() {
+  W = innerWidth; H = innerHeight; renderer.setSize(W, H, false);
+  const m = 12, pw = Math.min(W * 0.3, H * 0.4 * 16 / 9), ph = pw * 9 / 16;
+  pipR = { x: m, y: m, w: pw, h: ph };
+  Object.assign(pipEl.style, { left: m + 'px', top: m + 'px', width: pw + 'px', height: ph + 'px' });
+  chaseCam.aspect = W / H; chaseCam.updateProjectionMatrix();
+}
+addEventListener('resize', layout); layout();
+
+/* ================= quality: drops by itself when the TV is too slow ================= */
+const QS = [{ pr: 0.7, pipEvery: 3 }, { pr: 1, pipEvery: 2 }];
+let Q = 1, fpsT = 0, fpsN = 0, fps = 60;
+function autoQ(dt) { fpsT += dt; fpsN++; if (fpsT < 4) return; fps = Math.round(fpsN / fpsT); fpsT = 0; fpsN = 0; if (fps < 26 && Q > 0) { Q = 0; renderer.setPixelRatio(QS[0].pr); layout(); toast('הורדתי איכות כדי שירוץ חלק'); } }
+
+/* ================= render: big screen + drone camera window ================= */
+let pipRT = null; const pipScene = new THREE.Scene(), pipCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+const pipQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ uniforms: { map: { value: null } }, vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}', fragmentShader: 'uniform sampler2D map;varying vec2 vUv;void main(){gl_FragColor=texture2D(map,vUv);}', depthTest: false, depthWrite: false })); pipQuad.frustumCulled = false; pipScene.add(pipQuad);
+function render() {
+  const main = mainIsDrone ? droneCam : chaseCam, small = mainIsDrone ? chaseCam : droneCam;
+  sun.position.copy(S.pos).addScaledVector(sunDir, 500); sun.target.position.copy(S.pos); sun.target.updateMatrixWorld();
+  sky.position.copy(main.position);
+  main.aspect = W / H; main.updateProjectionMatrix();
+  renderer.setScissorTest(false); renderer.setViewport(0, 0, W, H); renderer.render(scene, main);
+  const pr = renderer.getPixelRatio(), rw = Math.round(pipR.w * pr), rh = Math.round(pipR.h * pr);
+  if (!pipRT || pipRT.width !== rw || pipRT.height !== rh) { if (pipRT) pipRT.dispose(); pipRT = new THREE.WebGLRenderTarget(rw, rh); pipRT.texture.colorSpace = THREE.SRGBColorSpace; pipRT.isXRRenderTarget = true; pipQuad.material.uniforms.map.value = pipRT.texture; }
+  if (frame % QS[Q].pipEvery === 0) {
+    small.aspect = pipR.w / pipR.h; small.updateProjectionMatrix(); sky.position.copy(small.position);
+    renderer.setRenderTarget(pipRT); renderer.setViewport(0, 0, rw / pr, rh / pr); renderer.render(scene, small); renderer.setRenderTarget(null);
+  }
+  const y = H - pipR.y - pipR.h;
+  renderer.setScissorTest(true); renderer.setScissor(pipR.x, y, pipR.w, pipR.h); renderer.setViewport(pipR.x, y, pipR.w, pipR.h);
+  renderer.autoClear = false; renderer.render(pipScene, pipCam); renderer.autoClear = true; renderer.setScissorTest(false);
+  return main;
+}
+
+/* ================= network ================= */
+let ws = null, player = false;
+function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
+function buzz(ms) { if (player) send({ t: 'bz', ms }); }
+function sendState() {
+  if (!player) return;
+  send({ t: 'st', g: 'drone', ctl: 'dual', st: 'play', start: '',
+    info: Math.round(S.vel.length() * 3.6) + ' קמ"ש · מנחתים ' + score,
+    sticks: ['גובה ⬍ · סיבוב ⟲⟳', 'תנועה'],
+    btns: [{ id: 'turbo', label: turbo ? '🚀 מהיר' : '🐢 רגיל' }, { id: 'view', label: '📺 החלף מסך' },
+           { id: 'tilt', label: S.tilt > -45 ? '🎥 מבט למטה' : '🎥 מבט קדימה' }, { id: 'reset', label: '↩️ לפארק' }] });
+}
+function connect() {
+  ws = new WebSocket(WS_URL);
+  ws.onmessage = ev => {
+    let d; try { d = JSON.parse(ev.data); } catch (e) { return; }
+    if (d.t === 'join') { player = true; $('msg').innerHTML = ''; toast('ג׳ויסטיק שמאלי למעלה = המראה'); sendState(); }
+    if (d.t === 'leave') { player = false; $('msg').innerHTML = '<div class="box">📱 הטלפון התנתק<br>סורקים שוב את הקוד ' + code + '</div>'; }
+    if (d.t === 'in') { input = { s: +d.s || 0, p: +d.p || 0, u: +d.u || 0, v: +d.v || 0 }; lastIn = performance.now(); }
+    if (d.t === 'btn') btn(d.id);
+    if (d.t === 'menu') location.href = '/?room=' + code;
+  };
+  ws.onclose = ev => { player = false; if (ev.code === 4000) return; setTimeout(connect, 1500); };
+}
+
+/* ================= loop ================= */
+let last = performance.now();
+function loop(now) {
+  const raw = (now - last) / 1000, dt = Math.min(0.05, raw); last = now; frame++;
+  step(dt);
+  const cam = render();
+  targetTick(cam);
+  if (!document.hidden && raw < 0.5) autoQ(raw);
+  requestAnimationFrame(loop);
+}
+placeStart();
+$('msg').innerHTML = '<div class="box">🚁 רחפן<br>מחכה לטלפון… (קוד ' + code + ')</div>';
+connect();
+setInterval(sendState, 400);
+requestAnimationFrame(loop);
+window.__ready = true;
+window.__S = S;
+</script>
+</body>
+</html>
