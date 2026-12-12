@@ -48,6 +48,7 @@ button{font-family:inherit;cursor:pointer;border:0}
 #info{font-size:20px}
 .row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
 .btn{padding:12px 18px;font-size:18px;border-radius:12px;background:#333;color:#fff}
+.game{background:#2d6cdf;font-size:22px;font-weight:800;padding:16px 20px}
 #startBtn{background:#ffd23f;color:#222;font-weight:800;font-size:22px;padding:14px 26px}
 #rotate{background:#14181f;font-size:26px;z-index:5}
 </style>
@@ -82,10 +83,15 @@ button{font-family:inherit;cursor:pointer;border:0}
       <div id="padStatus">מתחבר…</div>
       <div id="wheel"></div>
       <div id="info">&nbsp;</div>
+      <div class="row" id="games" hidden>
+        <button class="btn game" data-g="race">🏁 מירוץ</button>
+        <button class="btn game" data-g="b52">✈️ B-52</button>
+      </div>
       <button class="btn" id="startBtn" hidden>התחל מירוץ</button>
       <div class="row">
         <button class="btn" id="calBtn">כיול הגה</button>
         <button class="btn" id="invBtn">הפוך היגוי</button>
+        <button class="btn" id="homeBtn" hidden>🏠 תפריט</button>
       </div>
     </div>
     <button class="pedal" id="gas">גז</button>
@@ -285,7 +291,7 @@ function initTV(){
   const keys=new Set();
   addEventListener('keydown',e=>{
     keys.add(e.key);
-    if (e.key==='Enter'||e.key===' '){ if(state==='lobby'){ state='ready'; $('lobby').hidden=true; } startRace(); }
+    if (e.key==='Enter'||e.key===' '){ if(state==='lobby'||state==='menu'){ state='ready'; $('lobby').hidden=true; hideMsg(); } startRace(); }
     if (e.key==='f') goFull();
   });
   addEventListener('keyup',e=>keys.delete(e.key));
@@ -298,7 +304,8 @@ function initTV(){
   $('fsBtn').onclick=goFull;
 
   /* ---- networking: WebSocket room on our Cloudflare Worker ---- */
-  let ws=null, code='', player=false;
+  let ws=null, code=(params.get('room')||'').replace(/\D/g,'').slice(0,4), player=false;
+  if (code.length!==4) code='';
   function setStatus(t){ $('lobbyStatus').textContent=t; }
   function send(o){ if (ws && ws.readyState===1) ws.send(JSON.stringify(o)); }
   function host(newCode){
@@ -318,16 +325,20 @@ function initTV(){
       if (d.t==='leave'){ player=false; onLeave(); return; }
       onData(d);
     };
-    ws.onclose=()=>{
+    ws.onclose=ev=>{
       if (player){ player=false; onLeave(); }
+      if (ev.code===4000){ setStatus('המשחק נפתח במסך אחר. רעננו כדי לחזור.'); return; }
       setStatus('החיבור לשרת נותק, מתחבר שוב…');
       setTimeout(()=>host(false),1500);
     };
   }
   function onJoin(){
     $('lobby').hidden=true;
-    if (state==='lobby'){ state='ready'; resetCar(); }
-    showMsg('<div class="box">📱 השחקן מחובר!<br>לחצו "התחל מירוץ" בטלפון</div>');
+    if (state==='lobby') toMenu(); else sendState();
+  }
+  function toMenu(){
+    state='menu'; resetCar();
+    showMsg('<div class="box">📱 הטלפון מחובר!<br>בחרו משחק בטלפון</div>');
     sendState();
   }
   function onLeave(){
@@ -337,9 +348,19 @@ function initTV(){
     if (!d||!d.t) return;
     if (d.t==='in'){ input={s:+d.s||0,g:+d.g||0,b:+d.b||0}; lastIn=performance.now(); }
     if (d.t==='start') startRace();
+    if (d.t==='menu') toMenu();
+    if (d.t==='game'){
+      if (d.g==='b52'){ location.href='/b52/?room='+code; return; }
+      if (d.g==='race' && state==='menu'){ state='ready'; showMsg('<div class="box">🏁 מירוץ<br>לחצו "התחל מירוץ" בטלפון</div>'); sendState(); }
+    }
   }
   function sendState(){
-    if (player) send({t:'st',st:state,lap:Math.min(lap+1,LAPS),laps:LAPS,v:Math.round(Math.abs(car.v)/4)});
+    if (!player) return;
+    const racing = state==='race'||state==='countdown';
+    send({t:'st', g:'race', st:state,
+      start: state==='ready' ? 'התחל מירוץ' : state==='finished' ? 'שוב' : '',
+      info: racing ? ('הקפה '+Math.min(lap+1,LAPS)+'/'+LAPS+' · '+Math.round(Math.abs(car.v)/4)+' קמ"ש') : '',
+      gas:'גז', brake:'ברקס'});
   }
   function buzz(ms){ if (player) send({t:'bz',ms}); }
   setInterval(sendState,250);
@@ -351,7 +372,7 @@ function initTV(){
    ========================================================= */
 function initPad(){
   $('pad').hidden=false;
-  let ws=null, closedForGood=false, steer=0, gas=0, brk=0, a0=null, raw=null, hasMotion=false, inv=false;
+  let ws=null, closedForGood=false, steer=0, gas=0, brk=0, a0=null, raw=null, p0=null, praw=null, pitch=0, hasMotion=false, inv=false;
   try{ inv = localStorage.getItem('tvrace-inv')==='1'; }catch(e){}
 
   const checkRot=()=>{ $('rotate').hidden = innerWidth>=innerHeight || $('ctl').hidden; };
@@ -384,9 +405,14 @@ function initPad(){
     if (Math.abs(s)<0.05) s=0;
     if (inv) s=-s;
     steer = steer*0.5 + s*0.5;
+    // pitch: tilting the top of the phone toward you = nose up
+    praw=Math.atan2(g.z||0, Math.hypot(g.x,g.y));
+    if (p0===null) p0=praw;
+    let pp=-(praw-p0)/(30*Math.PI/180); pp=Math.max(-1,Math.min(1,pp)); if (Math.abs(pp)<0.06) pp=0;
+    pitch = pitch*0.5 + pp*0.5;
     $('wheel').style.transform='rotate('+(steer*90)+'deg)';
   }
-  $('calBtn').onclick=()=>{ a0=raw; };
+  $('calBtn').onclick=()=>{ a0=raw; p0=praw; };
   $('invBtn').onclick=()=>{ inv=!inv; try{localStorage.setItem('tvrace-inv',inv?'1':'0');}catch(e){} };
 
   /* touch fallback steering in the middle area */
@@ -409,10 +435,12 @@ function initPad(){
   pedal($('gas'),v=>gas=v); pedal($('brake'),v=>brk=v);
   addEventListener('contextmenu',e=>e.preventDefault());
 
-  $('startBtn').onclick=()=>{ send({t:'start'}); if(raw!==null) a0=raw; };
+  $('startBtn').onclick=()=>{ send({t:'start'}); if(raw!==null){ a0=raw; p0=praw; } };
+  $('homeBtn').onclick=()=>send({t:'menu'});
+  document.querySelectorAll('.game').forEach(b=>b.onclick=()=>{ send({t:'game',g:b.dataset.g}); if(raw!==null){ a0=raw; p0=praw; } });
   // re-zero the wheel whenever the phone flips orientation
-  if (screen.orientation) screen.orientation.addEventListener('change',()=>{ a0=null; });
-  addEventListener('orientationchange',()=>{ a0=null; });
+  if (screen.orientation) screen.orientation.addEventListener('change',()=>{ a0=null; p0=null; });
+  addEventListener('orientationchange',()=>{ a0=null; p0=null; });
 
   /* ---- networking: WebSocket room on our Cloudflare Worker ---- */
   function send(o){ if (ws && ws.readyState===1) ws.send(JSON.stringify(o)); }
@@ -425,11 +453,16 @@ function initPad(){
       let d; try{ d=JSON.parse(ev.data); }catch(e){ return; }
       if (d.t==='notv'){ setPS('לא נמצא משחק עם הקוד '+padCode+'. בדקו שהטלוויזיה פתוחה.'); return; }
       if (d.t==='tvgone'){ setPS('הטלוויזיה התנתקה, מחכה…'); return; }
+      if (d.t==='tvback'){ setPS('מחובר לטלוויזיה ✔'); return; }
       if (d.t==='bz' && navigator.vibrate) navigator.vibrate(d.ms||80);
       if (d.t==='st'){
-        $('startBtn').hidden = !(d.st==='ready'||d.st==='finished');
-        $('startBtn').textContent = d.st==='finished' ? 'שוב' : 'התחל מירוץ';
-        $('info').textContent = (d.st==='race'||d.st==='countdown') ? ('הקפה '+d.lap+'/'+d.laps+' · '+d.v+' קמ"ש') : ' ';
+        $('games').hidden = d.st!=='menu';
+        $('homeBtn').hidden = d.st==='menu';
+        $('startBtn').hidden = !d.start;
+        if (d.start) $('startBtn').textContent = d.start;
+        $('info').textContent = d.info || '\u00a0';
+        $('gas').textContent = d.gas || 'גז';
+        $('brake').textContent = d.brake || 'ברקס';
       }
     };
     ws.onclose=ev=>{
@@ -441,7 +474,7 @@ function initPad(){
   // controls: sent on change (max ~30/s) plus a heartbeat every 400ms
   let lastSent='', lastT=0;
   setInterval(()=>{
-    const m={t:'in',s:+steer.toFixed(2),g:gas,b:brk}, k=m.s+'|'+m.g+'|'+m.b, now=Date.now();
+    const m={t:'in',s:+steer.toFixed(2),p:+pitch.toFixed(2),g:gas,b:brk}, k=m.s+'|'+m.p+'|'+m.g+'|'+m.b, now=Date.now();
     if (k!==lastSent || now-lastT>400){ send(m); lastSent=k; lastT=now; }
   },33);
 }

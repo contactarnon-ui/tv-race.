@@ -8,12 +8,12 @@ export class Room extends DurableObject {
     const tvs = this.ctx.getWebSockets("tv");
 
     if (role === "tv") {
-      if (tvs.length) { // code already used by another TV
-        server.accept();
-        server.send(JSON.stringify({ t: "taken" }));
-        server.close(4001, "taken");
-      } else {
-        this.ctx.acceptWebSocket(server, ["tv"]);
+      // a new TV page (reload, or switching game) takes over the room
+      for (const old of tvs) { try { old.close(4000, "replaced"); } catch (e) {} }
+      this.ctx.acceptWebSocket(server, ["tv"]);
+      if (this.ctx.getWebSockets("pad").length) {
+        server.send(JSON.stringify({ t: "join" }));
+        this.toAll("pad", JSON.stringify({ t: "tvback" }));
       }
     } else {
       if (!tvs.length) { // no TV with this code
@@ -41,7 +41,10 @@ export class Room extends DurableObject {
 
   webSocketClose(ws) {
     const isTv = this.ctx.getTags(ws).includes("tv");
-    if (isTv) this.toAll("pad", JSON.stringify({ t: "tvgone" }));
+    if (isTv) {
+      if (this.ctx.getWebSockets("tv").filter(t => t !== ws).length === 0)
+        this.toAll("pad", JSON.stringify({ t: "tvgone" }));
+    }
     else if (this.ctx.getWebSockets("pad").filter(p => p !== ws).length === 0)
       this.toAll("tv", JSON.stringify({ t: "leave" }));
   }

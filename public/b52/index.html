@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>B-52 בטלוויזיה – הטלפון הוא ההגה</title>
+<meta name="description" content="סימולציית טיסה פשוטה של מפציץ B-52 שמוקרנת על הטלוויזיה, והטלפון משמש כהגה ומצערת.">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#8fbce6;font-family:system-ui,Arial,sans-serif;color:#fff}
+canvas{display:block}
+.panel{position:fixed;background:rgba(0,0,0,.45);border-radius:12px;padding:1.2vh 1.6vw;font-size:min(26px,3.3vh);line-height:1.45}
+#hud{top:2vh;right:2vw}
+#score{top:2vh;left:2vw;font-weight:800}
+#arrowWrap{position:fixed;top:3vh;left:50%;transform:translateX(-50%);text-align:center}
+#arrow{font-size:min(70px,8vh);color:#ffd23f;text-shadow:0 2px 8px #000;display:inline-block;transition:transform .1s linear}
+#arrowTxt{font-size:min(22px,2.8vh);text-shadow:0 1px 4px #000}
+#msg{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none}
+#msg .box{background:rgba(0,0,0,.72);padding:3vh 4vw;border-radius:20px;font-size:min(38px,4.6vh);text-align:center;line-height:1.45}
+#toast{position:fixed;bottom:6vh;left:50%;transform:translateX(-50%);background:rgba(0,0,0,.65);padding:1.2vh 2.4vw;border-radius:14px;font-size:min(30px,3.8vh);opacity:0;transition:opacity .3s}
+#toast.on{opacity:1}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+</head>
+<body>
+<div id="hud" class="panel"></div>
+<div id="score" class="panel"></div>
+<div id="arrowWrap" hidden><div id="arrow">⬆</div><div id="arrowTxt"></div></div>
+<div id="msg"></div>
+<div id="toast"></div>
+
+<script type="module">
+import * as THREE from 'three';
+
+const $ = id => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const code = (params.get('room')||'').replace(/\D/g,'').slice(0,4);
+if (code.length !== 4) location.href = '/';
+const WS_URL = (location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws?role=tv&room='+code;
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const RINGS = 12;
+
+/* ================= scene ================= */
+const renderer = new THREE.WebGLRenderer({antialias:false, powerPreference:'high-performance'});
+renderer.setPixelRatio(1);
+renderer.setSize(innerWidth, innerHeight);
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+const SKY = 0x8fbce6;
+scene.background = new THREE.Color(SKY);
+scene.fog = new THREE.Fog(SKY, 2500, 11000);
+const camera = new THREE.PerspectiveCamera(62, innerWidth/innerHeight, 2, 14000);
+addEventListener('resize',()=>{ renderer.setSize(innerWidth,innerHeight); camera.aspect=innerWidth/innerHeight; camera.updateProjectionMatrix(); });
+scene.add(new THREE.HemisphereLight(0xe4f0ff, 0x4d6b3c, 1.15));
+const sun = new THREE.DirectionalLight(0xfff1d8, 1.7); sun.position.set(-0.6,1,0.5); scene.add(sun);
+
+/* ================= terrain ================= */
+const RW = {hw:45, hl:1500};          // runway: 90 m wide, 3 km long, along z
+const WATER = -38;
+function hRaw(x,z){
+  return 20 + 95*Math.sin(x*0.0011+0.7)*Math.cos(z*0.0009) + 48*Math.sin(x*0.0031)*Math.sin(z*0.0027+1.3)
+       + 16*Math.sin((x+z)*0.008) + Math.max(0, Math.hypot(x,z)-9000)*0.09;
+}
+function flatK(x,z){
+  const dx=Math.max(0,Math.abs(x)-RW.hw-200), dz=Math.max(0,Math.abs(z)-RW.hl-400);
+  const f=Math.min(1,Math.hypot(dx,dz)/1400); return f*f*(3-2*f);
+}
+function groundH(x,z){ return Math.max(WATER, hRaw(x,z)*flatK(x,z)); }
+function onRunway(x,z){ return Math.abs(x)<RW.hw+25 && Math.abs(z)<RW.hl+60; }
+
+{
+  const SIZE=40000, SEG=200;
+  const g=new THREE.PlaneGeometry(SIZE,SIZE,SEG,SEG); g.rotateX(-Math.PI/2);
+  const pos=g.attributes.position, col=new Float32Array(pos.count*3), c=new THREE.Color();
+  for (let i=0;i<pos.count;i++){
+    const x=pos.getX(i), z=pos.getZ(i), y=hRaw(x,z)*flatK(x,z);
+    pos.setY(i, Math.max(WATER-6, y));
+    if (y<WATER+4) c.setRGB(.78,.72,.52);
+    else if (y<120) c.setRGB(.30+Math.random()*.04,.52+Math.random()*.05,.22);
+    else if (y<260) c.setRGB(.36,.45,.24);
+    else if (y<520) c.setRGB(.46,.40,.33);
+    else c.setRGB(.92,.93,.95);
+    col[i*3]=c.r; col[i*3+1]=c.g; col[i*3+2]=c.b;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col,3));
+  g.computeVertexNormals();
+  scene.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({vertexColors:true})));
+  const w=new THREE.Mesh(new THREE.PlaneGeometry(SIZE,SIZE), new THREE.MeshLambertMaterial({color:0x2f6ea6}));
+  w.rotation.x=-Math.PI/2; w.position.y=WATER; scene.add(w);
+
+  // runway
+  const rw=new THREE.Mesh(new THREE.PlaneGeometry(RW.hw*2, RW.hl*2), new THREE.MeshLambertMaterial({color:0x3b3f44}));
+  rw.rotation.x=-Math.PI/2; rw.position.y=0.25; scene.add(rw);
+  const stripeG=new THREE.PlaneGeometry(2, 30); stripeG.rotateX(-Math.PI/2);
+  const white=new THREE.MeshBasicMaterial({color:0xf2f2f2});
+  const n=Math.floor(RW.hl*2/70), st=new THREE.InstancedMesh(stripeG, white, n+16), m=new THREE.Matrix4();
+  for (let i=0;i<n;i++){ m.makeTranslation(0,0.35,-RW.hl+40+i*70); st.setMatrixAt(i,m); }
+  for (let k=0;k<8;k++){ const x=-RW.hw+8+k*(RW.hw*2-16)/7;          // threshold bars at both ends
+    m.makeTranslation(x,0.35,RW.hl-30); st.setMatrixAt(n+k,m); m.makeTranslation(x,0.35,-RW.hl+30); st.setMatrixAt(n+8+k,m); }
+  scene.add(st);
+
+  // trees
+  const tg=new THREE.ConeGeometry(7,24,5); tg.translate(0,12,0);
+  const trees=new THREE.InstancedMesh(tg, new THREE.MeshLambertMaterial({color:0x2c5a2a}), 900); let t=0;
+  for (let i=0;i<4000 && t<900;i++){
+    const x=(Math.random()-0.5)*16000, z=(Math.random()-0.5)*16000, y=groundH(x,z);
+    if (y<WATER+6 || y>300 || flatK(x,z)<0.4) continue;
+    const s=0.7+Math.random()*0.8; m.makeScale(s,s,s); m.setPosition(x,y-1,z); trees.setMatrixAt(t++,m);
+  }
+  trees.count=t; scene.add(trees);
+
+  // clouds
+  const cg=new THREE.IcosahedronGeometry(1,1);
+  const clouds=new THREE.InstancedMesh(cg, new THREE.MeshLambertMaterial({color:0xffffff, transparent:true, opacity:0.88}), 45);
+  const q=new THREE.Quaternion(), sc=new THREE.Vector3(), p=new THREE.Vector3();
+  for (let i=0;i<45;i++){ p.set((Math.random()-0.5)*22000, 900+Math.random()*500, (Math.random()-0.5)*22000);
+    sc.set(200+Math.random()*260, 50+Math.random()*40, 140+Math.random()*180); m.compose(p,q,sc); clouds.setMatrixAt(i,m); }
+  scene.add(clouds);
+}
+
+/* ================= B-52 model (simple) ================= */
+function wingGeo(pts, thick){
+  const s=new THREE.Shape(); pts.forEach((p,i)=>i?s.lineTo(p[0],p[1]):s.moveTo(p[0],p[1]));
+  const g=new THREE.ExtrudeGeometry(s,{depth:thick,bevelEnabled:false}); g.rotateX(Math.PI/2); return g;
+}
+function makeB52(){
+  const grp=new THREE.Group();
+  const body=new THREE.MeshLambertMaterial({color:0x8d949b});
+  const wingM=new THREE.MeshLambertMaterial({color:0x828990, side:THREE.DoubleSide});
+  const dark=new THREE.MeshLambertMaterial({color:0x2e3338});
+  const fus=new THREE.Mesh(new THREE.CylinderGeometry(2.3,2.3,40,12), body); fus.rotation.x=Math.PI/2; grp.add(fus);
+  const noseG=new THREE.ConeGeometry(2.3,7,12); noseG.rotateX(-Math.PI/2); const nose=new THREE.Mesh(noseG,body); nose.position.z=-23.5; grp.add(nose);
+  const tailG=new THREE.ConeGeometry(2.3,6,12); tailG.rotateX(Math.PI/2); const tail=new THREE.Mesh(tailG,body); tail.position.z=23; grp.add(tail);
+  const win=new THREE.Mesh(new THREE.BoxGeometry(3.4,1.1,3), dark); win.position.set(0,1.7,-19.5); grp.add(win);
+  // high swept wings, 56 m span
+  const wg=wingGeo([[0,-5],[28,6],[28,9],[0,6]],0.7);
+  const wR=new THREE.Mesh(wg,wingM); wR.position.set(1,2.2,-2); grp.add(wR);
+  const wL=new THREE.Mesh(wg,wingM); wL.scale.x=-1; wL.position.set(-1,2.2,-2); grp.add(wL);
+  // 8 engines in 4 pods
+  const podG=new THREE.CylinderGeometry(0.75,0.85,5.5,8); podG.rotateX(Math.PI/2);
+  for (const side of [1,-1]) for (const x of [9,17]) for (const k of [-1,1]){
+    const e=new THREE.Mesh(podG, dark); const z=-5+(x/28)*11-3.5; e.position.set(side*(x+k*0.9),0.3,z); grp.add(e);
+  }
+  // tall fin + stabilizers
+  const fs=new THREE.Shape(); fs.moveTo(0,0); fs.lineTo(9,0); fs.lineTo(10,12); fs.lineTo(6,12); fs.lineTo(0,0);
+  const fg=new THREE.ExtrudeGeometry(fs,{depth:0.5,bevelEnabled:false}); fg.rotateY(-Math.PI/2);
+  const fin=new THREE.Mesh(fg,wingM); fin.position.set(0.25,2,13); grp.add(fin);
+  const hg=wingGeo([[0,-2],[11,2.5],[11,4.5],[0,4]],0.4);
+  const hR=new THREE.Mesh(hg,wingM); hR.position.set(0.5,0.5,17.5); grp.add(hR);
+  const hL=new THREE.Mesh(hg,wingM); hL.scale.x=-1; hL.position.set(-0.5,0.5,17.5); grp.add(hL);
+  // landing gear
+  const gearG=new THREE.BoxGeometry(1.4,2.2,2.6);
+  for (const z of [-10,8]) for (const x of [-1.3,1.3]){ const gr=new THREE.Mesh(gearG,dark); gr.position.set(x,-2.6,z); grp.add(gr); }
+  return grp;
+}
+const plane = makeB52(); scene.add(plane);
+const GEAR = 3.8;   // height of the plane's centre above the ground when sitting on the runway
+
+// soft shadow under the plane
+const shTex = (()=>{ const c=document.createElement('canvas'); c.width=c.height=64; const x=c.getContext('2d');
+  const g=x.createRadialGradient(32,32,2,32,32,32); g.addColorStop(0,'rgba(0,0,0,.55)'); g.addColorStop(1,'rgba(0,0,0,0)');
+  x.fillStyle=g; x.fillRect(0,0,64,64); return new THREE.CanvasTexture(c); })();
+const shadow = new THREE.Mesh(new THREE.PlaneGeometry(60,50), new THREE.MeshBasicMaterial({map:shTex, transparent:true, depthWrite:false}));
+shadow.rotation.x=-Math.PI/2; scene.add(shadow);
+
+/* ================= rings ================= */
+const ringGeo = new THREE.TorusGeometry(60,3.5,8,28);
+let rings=[], ringIdx=0, score=0;
+function makeRings(){
+  rings.forEach(r=>scene.remove(r.mesh)); rings=[]; ringIdx=0; score=0;
+  let h=0; const p=new THREE.Vector3(0,0,-RW.hl-1800);
+  for (let i=0;i<RINGS;i++){
+    const gh=groundH(p.x,p.z);
+    p.y=Math.max(gh+160, 220+Math.random()*260);
+    const n=new THREE.Vector3(-Math.sin(h),0,-Math.cos(h));
+    const mesh=new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({color:0xffffff, transparent:true, opacity:0.35}));
+    mesh.position.copy(p); mesh.lookAt(p.clone().add(n)); scene.add(mesh);
+    rings.push({mesh, pos:p.clone(), n, side:null});
+    h += (Math.random()-0.5)*1.3;
+    p.add(new THREE.Vector3(-Math.sin(h)*1500,0,-Math.cos(h)*1500));
+  }
+  paintRings();
+}
+function paintRings(){
+  rings.forEach((r,i)=>{
+    r.mesh.visible = i>=ringIdx && i<ringIdx+3;
+    r.mesh.material.color.set(i===ringIdx?0xffd23f:0xffffff);
+    r.mesh.material.opacity = i===ringIdx?1:0.35;
+  });
+}
+
+/* ================= explosion ================= */
+const fireTex = (()=>{ const c=document.createElement('canvas'); c.width=c.height=64; const x=c.getContext('2d');
+  const g=x.createRadialGradient(32,32,0,32,32,32); g.addColorStop(0,'rgba(255,255,220,1)'); g.addColorStop(.35,'rgba(255,170,40,.9)');
+  g.addColorStop(1,'rgba(255,60,0,0)'); x.fillStyle=g; x.fillRect(0,0,64,64); return new THREE.CanvasTexture(c); })();
+let parts=[];
+const flash=new THREE.PointLight(0xffaa44,0,900); scene.add(flash);
+function explode(at){
+  for (let i=0;i<70;i++){
+    const smoke=i>=40;
+    const mat=new THREE.SpriteMaterial({map:fireTex, transparent:true, depthWrite:false,
+      blending: smoke?THREE.NormalBlending:THREE.AdditiveBlending, color: smoke?0x333333:0xffffff});
+    const s=new THREE.Sprite(mat); s.position.copy(at);
+    const v=new THREE.Vector3((Math.random()-0.5)*1, Math.random()*0.9+0.2, (Math.random()-0.5)*1).normalize().multiplyScalar(smoke?20+Math.random()*25:40+Math.random()*70);
+    s.userData={v, life:0, max: smoke?5+Math.random()*2:1.4+Math.random(), smoke, s0: smoke?30:25};
+    scene.add(s); parts.push(s);
+  }
+  flash.position.copy(at); flash.intensity=40;
+}
+function updateParts(dt){
+  flash.intensity=Math.max(0,flash.intensity-60*dt);
+  parts=parts.filter(s=>{
+    const u=s.userData; u.life+=dt;
+    if (u.life>u.max){ scene.remove(s); s.material.dispose(); return false; }
+    s.position.addScaledVector(u.v,dt); u.v.multiplyScalar(1-1.2*dt); if (u.smoke) u.v.y+=6*dt;
+    const k=u.life/u.max, sz=u.s0*(1+k*(u.smoke?5:2.5)); s.scale.set(sz,sz,1);
+    s.material.opacity=(1-k)*(u.smoke?0.6:1);
+    return true;
+  });
+}
+
+/* ================= flight ================= */
+const P={pos:new THREE.Vector3(), head:0, pitch:0, roll:0, v:0, thr:0, ground:true};
+let state='ready';   // ready | fly | crashed
+let input={s:0,p:0,g:0,b:0}, lastIn=0, flyT=0;
+
+function reset(){
+  P.pos.set(0,GEAR,RW.hl-80); P.head=0; P.pitch=0; P.roll=0; P.v=0; P.thr=0; P.ground=true;
+  plane.visible=true; makeRings();
+}
+function start(){
+  if (state==='fly') return;
+  reset(); state='fly'; flyT=0; hideMsg();
+  toast('🛫 מצערת ▲ (כפתור ימני). מעל 280 קמ"ש מטים את הטלפון אליכם', 7000);
+  sendState();
+}
+function crash(why){
+  state='crashed'; plane.visible=false; explode(P.pos.clone()); P.v=0; buzz(500);
+  showMsg('💥 '+why+'<br>טבעות: '+score+' / '+RINGS+'<br><span style="font-size:.7em;color:#ccc">לחצו "שוב" בטלפון</span>');
+  sendState();
+}
+
+const fwd=new THREE.Vector3();
+function update(dt){
+  if (performance.now()-lastIn>1000 && !keys.size) input={s:0,p:0,g:0,b:0};
+  const k=keyInput(), I=k||input;
+  if (state!=='fly'){ updateParts(dt); return; }
+  flyT+=dt;
+
+  P.thr=clamp(P.thr+(I.g-I.b)*0.45*dt,0,1);
+  let acc=(P.thr*230-P.v)*0.22 - Math.sin(P.pitch)*9.8*0.7;
+  if (P.ground && I.b && P.thr<0.02) acc-=18;
+  P.v=Math.max(0,P.v+acc*dt);
+
+  if (P.ground){
+    P.roll+=(0-P.roll)*Math.min(1,5*dt);
+    P.head-=I.s*0.3*dt*Math.min(1,P.v/25);
+    const pt = P.v>78 ? Math.max(0,I.p)*0.28 : 0;
+    P.pitch+=(pt-P.pitch)*Math.min(1,2*dt);
+    if (P.pitch>0.06 && P.v>78){ P.ground=false; toast('✈️ המראה!',2000); }
+  } else {
+    P.roll+=(I.s*1.0-P.roll)*Math.min(1,1.5*dt);
+    let pt=I.p*0.42;
+    if (P.v<72) pt=Math.min(pt,-0.3*(1-P.v/72));          // too slow: the nose drops
+    P.pitch+=(pt-P.pitch)*Math.min(1,1.2*dt);
+    P.head-=Math.tan(P.roll)*9.8/Math.max(P.v,45)*dt*1.3;
+    const d=Math.hypot(P.pos.x,P.pos.z);                  // keep inside the map
+    if (d>16000){
+      const toC=Math.atan2(P.pos.x,P.pos.z); let r=toC-P.head; r=Math.atan2(Math.sin(r),Math.cos(r));
+      P.head+=r*0.6*dt; if (Math.random()<dt) toast('גבול האזור – פונים חזרה',1500);
+    }
+  }
+  fwd.set(-Math.sin(P.head)*Math.cos(P.pitch), Math.sin(P.pitch), -Math.cos(P.head)*Math.cos(P.pitch));
+  P.pos.addScaledVector(fwd, P.v*dt);
+  if (P.pos.y>3200) P.pos.y=3200;
+
+  const gh=groundH(P.pos.x,P.pos.z);
+  if (P.ground){
+    P.pos.y=gh+GEAR;
+    if (!onRunway(P.pos.x,P.pos.z) && P.v>30) return crash('יצאת מהמסלול');
+  } else if (P.pos.y-GEAR<=gh){
+    const vs=P.v*Math.sin(P.pitch);
+    if (gh<=WATER+0.5) return crash('נפלת למים');
+    if (onRunway(P.pos.x,P.pos.z) && vs>-7 && Math.abs(P.roll)<0.3 && P.pitch>-0.12){
+      P.ground=true; P.pos.y=gh+GEAR; P.pitch=0; buzz(120); toast('🛬 נחיתה יפה!',2500);
+    } else return crash('התרסקת');
+  }
+
+  // rings
+  const r=rings[ringIdx];
+  if (r){
+    const rel=P.pos.clone().sub(r.pos), side=rel.dot(r.n);
+    if (r.side!==null && r.side<0 && side>=0 && rel.length()<500){
+      const off=rel.clone().addScaledVector(r.n,-side).length();
+      if (off<62){ score++; buzz(80); toast('⭐ טבעת '+score+'!',1200); } else toast('פספסת את הטבעת',1500);
+      ringIdx++; paintRings();
+      if (ringIdx>=RINGS) toast('🏆 עברת את כל המסלול! עכשיו לנחות על המסלול',4000);
+    } else r.side=side;
+  }
+  updateParts(dt);
+}
+
+/* ================= camera + HUD ================= */
+const camPos=new THREE.Vector3(0,40,RW.hl+60), look=new THREE.Vector3(), tmp=new THREE.Vector3(), eul=new THREE.Euler(0,0,0,'YXZ');
+function draw(dt){
+  eul.set(P.pitch,P.head,-P.roll); plane.rotation.copy(eul); plane.position.copy(P.pos);
+  const gh=groundH(P.pos.x,P.pos.z), agl=P.pos.y-GEAR-gh;
+  shadow.position.set(P.pos.x,gh+0.6,P.pos.z); shadow.rotation.z=P.head;
+  shadow.material.opacity=plane.visible?clamp(1-agl/250,0,1):0;
+
+  tmp.set(0,16+Math.max(0,-P.pitch)*30,70).applyEuler(new THREE.Euler(P.pitch*0.5,P.head,0,'YXZ')).add(P.pos);
+  const k=1-Math.exp(-3*dt); camPos.lerp(tmp,k);
+  const cg=groundH(camPos.x,camPos.z)+4; if (camPos.y<cg) camPos.y=cg;
+  camera.position.copy(camPos);
+  look.set(-Math.sin(P.head)*40,4,-Math.cos(P.head)*40).add(P.pos);
+  camera.lookAt(look);
+  renderer.render(scene,camera);
+
+  $('hud').innerHTML='מהירות: '+Math.round(P.v*3.6)+' קמ"ש<br>גובה: '+Math.max(0,Math.round(agl))+' מ\'<br>מצערת: '+Math.round(P.thr*100)+'%';
+  $('score').textContent='טבעות: '+score+' / '+RINGS;
+  const r=rings[ringIdx];
+  if (r && state==='fly'){
+    const hr=Math.atan2(-(r.pos.x-P.pos.x),-(r.pos.z-P.pos.z)); let rel=hr-P.head; rel=Math.atan2(Math.sin(rel),Math.cos(rel));
+    $('arrow').style.transform='rotate('+(-rel*180/Math.PI)+'deg)';
+    const dy=Math.round(r.pos.y-P.pos.y), dist=Math.round(r.pos.distanceTo(P.pos));
+    $('arrowTxt').textContent=(dist>999?(dist/1000).toFixed(1)+' ק"מ':dist+' מ\'')+(Math.abs(dy)>40?(dy>0?' · למעלה ':' · למטה ')+Math.abs(dy)+' מ\'':'');
+    $('arrowWrap').hidden=false;
+  } else $('arrowWrap').hidden=true;
+}
+
+let last=performance.now();
+function loop(now){ const dt=Math.min(0.05,(now-last)/1000); last=now; update(dt); draw(dt); requestAnimationFrame(loop); }
+
+/* ================= messages ================= */
+function showMsg(h){ $('msg').innerHTML='<div class="box">'+h+'</div>'; }
+function hideMsg(){ $('msg').innerHTML=''; }
+let tT=0; function toast(t,ms){ const e=$('toast'); e.textContent=t; e.classList.add('on'); clearTimeout(tT); tT=setTimeout(()=>e.classList.remove('on'),ms||2000); }
+
+/* ================= keyboard (testing on a computer) ================= */
+const keys=new Set();
+addEventListener('keydown',e=>{ keys.add(e.key); if (e.key==='Enter') start(); if (e.key==='Escape') location.href='/?room='+code; });
+addEventListener('keyup',e=>keys.delete(e.key));
+function keyInput(){
+  if (!keys.size) return null;
+  return { s:(keys.has('ArrowRight')?1:0)-(keys.has('ArrowLeft')?1:0),
+           p:(keys.has('ArrowDown')?1:0)-(keys.has('ArrowUp')?1:0),
+           g:keys.has('w')?1:0, b:keys.has('s')?1:0 };
+}
+
+/* ================= network ================= */
+let ws=null, player=false;
+function send(o){ if (ws && ws.readyState===1) ws.send(JSON.stringify(o)); }
+function buzz(ms){ if (player) send({t:'bz',ms}); }
+function sendState(){
+  if (!player) return;
+  send({t:'st', g:'b52', st:state,
+    start: state==='ready' ? 'המראה' : state==='crashed' ? 'שוב' : '',
+    info: state==='fly' ? (Math.round(P.v*3.6)+' קמ"ש · מצערת '+Math.round(P.thr*100)+'%') : '',
+    gas:'מצערת ▲', brake:'מצערת ▼'});
+}
+function connect(){
+  ws=new WebSocket(WS_URL);
+  ws.onmessage=ev=>{
+    let d; try{ d=JSON.parse(ev.data); }catch(e){ return; }
+    if (d.t==='join'){ player=true; if (state==='ready') showMsg('✈️ B-52<br>לחצו "המראה" בטלפון'); sendState(); }
+    if (d.t==='leave'){ player=false; showMsg('📱 הטלפון התנתק<br>סורקים שוב את הקוד '+code); }
+    if (d.t==='in'){ input={s:+d.s||0,p:+d.p||0,g:+d.g||0,b:+d.b||0}; lastIn=performance.now(); }
+    if (d.t==='start') start();
+    if (d.t==='menu') location.href='/?room='+code;
+  };
+  ws.onclose=ev=>{ player=false; if (ev.code===4000) return; setTimeout(connect,1500); };
+}
+
+reset();
+showMsg('✈️ B-52<br>מחכה לטלפון… (קוד '+code+')');
+connect();
+setInterval(sendState,250);
+requestAnimationFrame(loop);
+window.__ready=true;
+</script>
+</body>
+</html>
