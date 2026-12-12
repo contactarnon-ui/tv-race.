@@ -50,7 +50,7 @@ body.dual #mid{left:34vw;right:34vw}
 .stk:before{content:"";position:absolute;left:50%;top:50%;width:min(26vw,62vh);height:min(26vw,62vh);transform:translate(-50%,-50%);border-radius:50%;border:4px solid #3a4658}
 .knb{position:absolute;left:50%;top:50%;width:min(11vw,26vh);height:min(11vw,26vh);transform:translate(-50%,-50%);border-radius:50%;background:radial-gradient(circle at 35% 35%,#8fb4ff,#2d6cdf);box-shadow:0 6px 18px #000a;pointer-events:none}
 #btnRow .btn{font-size:15px;padding:9px 11px}
-#mid{position:absolute;left:32vw;right:32vw;top:0;bottom:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;touch-action:none}
+#mid{position:absolute;left:32vw;right:32vw;top:0;bottom:0;display:flex;flex-direction:column;align-items:center;justify-content:safe center;gap:10px;touch-action:pan-y;overflow-y:auto;padding:2vh 0}
 #padStatus{font-size:16px;color:#9fd;min-height:20px}
 #wheel{width:23vh;height:23vh;border-radius:50%;border:10px solid #ddd;position:relative;transition:transform .05s linear}
 #wheel:after{content:"";position:absolute;left:50%;top:-4px;width:10px;height:38%;margin-left:-5px;background:#ffd23f;border-radius:5px}
@@ -481,6 +481,7 @@ function initPad(){
     stk.hidden=!st; $('stick2').hidden=!dual; $('gas').hidden=dual; document.body.classList.toggle('dual',dual);
     $('brake').hidden=st; $('wheel').hidden=st; $('calBtn').hidden=st; $('invBtn').hidden=st;
     steer=0; pitch=0; rx=0; ry=0; gas=0;
+    if (st && ws && ws.readyState===1) setPS('מחובר לטלוויזיה ✔');
     document.querySelectorAll('.knb').forEach(k=>k.style.transform='translate(-50%,-50%)'); $('wheel').style.transform='';
   }
   document.querySelectorAll('.game').forEach(b=>b.onclick=()=>{ send({t:'game',g:b.dataset.g}); if(raw!==null){ a0=raw; p0=praw; } });
