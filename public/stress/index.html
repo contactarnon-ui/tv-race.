@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>שדה האסטרואידים – מבחן מהירות לטלוויזיה</title>
+<meta name="description" content="משחק חללית מהיר בתלת־ממד שבודק כמה גרפיקה הטלוויזיה החכמה מסוגלת להריץ. הטלפון משמש כג'ויסטיק.">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#000;font-family:system-ui,Arial,sans-serif;color:#fff}
+canvas{display:block}
+.panel{position:fixed;background:rgba(0,0,0,.5);border-radius:12px;padding:1.2vh 1.6vw;font-size:min(26px,3.3vh);line-height:1.45}
+#fps{top:2vh;left:2vw;direction:ltr;text-align:left}
+#fps b{font-size:min(44px,5.5vh);color:#5f5}
+#hud{top:2vh;right:2vw}
+#msg{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none}
+#msg .box{background:rgba(0,0,0,.72);padding:3vh 4vw;border-radius:20px;font-size:min(38px,4.6vh);text-align:center;line-height:1.45}
+#toast{position:fixed;bottom:6vh;left:50%;transform:translateX(-50%);background:rgba(0,0,0,.65);padding:1.2vh 2.4vw;border-radius:14px;font-size:min(30px,3.8vh);opacity:0;transition:opacity .3s}
+#toast.on{opacity:1}
+</style>
+<script type="importmap">{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="fps" class="panel"></div>
+<div id="hud" class="panel"></div>
+<div id="msg"></div>
+<div id="toast"></div>
+
+<script type="module">
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+const $ = id => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const code = (params.get('room')||'').replace(/\D/g,'').slice(0,4);
+if (code.length !== 4) location.href = '/';
+const WS_URL = (location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws?role=tv&room='+code;
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)), rnd=(a,b)=>a+Math.random()*(b-a);
+
+/* ---- quality levels: each one roughly doubles the load ---- */
+const QUALITY = [
+  {name:'נמוכה',    ast:400,   stars:4000,   bloom:false, scale:0.7, lights:0, parts:800,   trail:1},
+  {name:'בינונית',  ast:1500,  stars:20000,  bloom:false, scale:1,   lights:2, parts:2500,  trail:2},
+  {name:'גבוהה',    ast:4000,  stars:60000,  bloom:true,  scale:1,   lights:4, parts:6000,  trail:4},
+  {name:'קיצונית',  ast:10000, stars:150000, bloom:true,  scale:1,   lights:8, parts:14000, trail:8},
+];
+let qi = 1; try { const s=parseInt(localStorage.getItem('stress-q')); if (s>=0 && s<4) qi=s; } catch(e){}
+let Q = QUALITY[qi];
+
+/* ================= renderer ================= */
+const renderer = new THREE.WebGLRenderer({antialias:false, powerPreference:'high-performance'});
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.setSize(innerWidth, innerHeight);
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x02030a);
+scene.fog = new THREE.Fog(0x02030a, 300, 1500);
+const camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.5, 4000);
+camera.position.set(0,4,16);
+
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.75, 0.4, 0.85);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+
+function sizeAll(){
+  renderer.setPixelRatio(Q.scale); composer.setPixelRatio(Q.scale);
+  renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix();
+}
+addEventListener('resize', sizeAll);
+
+scene.add(new THREE.HemisphereLight(0x8899ff, 0x221111, 0.6));
+const sunL = new THREE.DirectionalLight(0xfff0e0, 2.2); sunL.position.set(0.5,1,0.6); scene.add(sunL);
+
+/* ================= ship ================= */
+const ship = new THREE.Group();
+{
+  const hull = new THREE.MeshStandardMaterial({color:0xd0d6e0, metalness:0.6, roughness:0.35});
+  const body = new THREE.Mesh(new THREE.ConeGeometry(1.1,5,10), hull); body.rotation.x = -Math.PI/2; ship.add(body);
+  const wing = new THREE.Mesh(new THREE.BoxGeometry(6.5,0.18,1.8), hull); wing.position.z = 1.2; ship.add(wing);
+  const fin = new THREE.Mesh(new THREE.BoxGeometry(0.15,1.2,1.4), hull); fin.position.set(0,0.6,1.6); ship.add(fin);
+  const cockpit = new THREE.Mesh(new THREE.SphereGeometry(0.55,12,8), new THREE.MeshStandardMaterial({color:0x2266ff, emissive:0x1144aa, metalness:0.2, roughness:0.1}));
+  cockpit.scale.set(1,0.7,1.6); cockpit.position.set(0,0.5,-0.4); ship.add(cockpit);
+  const glowM = new THREE.MeshBasicMaterial({color:new THREE.Color(0.4,1.6,3.0)});
+  for (const x of [-0.7,0.7]){ const g=new THREE.Mesh(new THREE.SphereGeometry(0.38,10,8), glowM); g.position.set(x,0,2.5); ship.add(g); }
+  const engL = new THREE.PointLight(0x55aaff, 8, 30); engL.position.set(0,0,4); ship.add(engL);
+}
+scene.add(ship);
+
+/* ================= world objects that depend on quality ================= */
+const astGeo = new THREE.IcosahedronGeometry(1,1);
+{ // lumpy rocks
+  const p=astGeo.attributes.position, v=new THREE.Vector3();
+  for (let i=0;i<p.count;i++){ v.fromBufferAttribute(p,i); const k=0.75+0.5*Math.abs(Math.sin(v.x*3.1+v.y*2.3)*Math.cos(v.z*2.7)); v.multiplyScalar(k); p.setXYZ(i,v.x,v.y,v.z); }
+  astGeo.computeVertexNormals();
+}
+const astMat = new THREE.MeshStandardMaterial({color:0x8a7c70, roughness:0.85, metalness:0.15, flatShading:true});
+let ast=null, A=null, N=0, spreadX=45, spreadY=26;
+const LEN = 2600, SHIP_X = 40, SHIP_Y = 22;
+
+let stars=null, neon=[], parts=null, P=null;
+const rings=[];
+
+function placeAst(i, zFar){
+  A.x[i]=rnd(-spreadX,spreadX); A.y[i]=rnd(-spreadY,spreadY);
+  A.z[i]= zFar ? -LEN+rnd(-200,0) : rnd(-LEN,-60);
+  A.s[i]=rnd(1.2,5.2);
+  A.rx[i]=rnd(0,6); A.ry[i]=rnd(0,6); A.vr[i]=rnd(-1.5,1.5);
+}
+
+function applyQuality(){
+  Q = QUALITY[qi]; try{ localStorage.setItem('stress-q',qi); }catch(e){}
+  // asteroids
+  if (ast){ scene.remove(ast); ast.dispose(); }
+  N = Q.ast; const k=Math.max(1,Math.sqrt(N/1000)); spreadX=45*k; spreadY=26*k;
+  A = {x:new Float32Array(N), y:new Float32Array(N), z:new Float32Array(N), s:new Float32Array(N),
+       rx:new Float32Array(N), ry:new Float32Array(N), vr:new Float32Array(N)};
+  ast = new THREE.InstancedMesh(astGeo, astMat, N); ast.frustumCulled=false;
+  ast.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  for (let i=0;i<N;i++) placeAst(i,false);
+  scene.add(ast);
+  // stars
+  if (stars){ scene.remove(stars); stars.geometry.dispose(); }
+  const sp=new Float32Array(Q.stars*3);
+  for (let i=0;i<Q.stars;i++){ const r=rnd(800,2500), t=rnd(0,Math.PI*2), u=rnd(-1,1), q=Math.sqrt(1-u*u);
+    sp[i*3]=r*q*Math.cos(t); sp[i*3+1]=r*u; sp[i*3+2]=r*q*Math.sin(t); }
+  const sg=new THREE.BufferGeometry(); sg.setAttribute('position',new THREE.BufferAttribute(sp,3));
+  stars=new THREE.Points(sg,new THREE.PointsMaterial({color:0xffffff,size:2,sizeAttenuation:false,fog:false})); scene.add(stars);
+  // coloured moving lights
+  neon.forEach(l=>scene.remove(l)); neon=[];
+  for (let i=0;i<Q.lights;i++){ const l=new THREE.PointLight(new THREE.Color().setHSL(i/Q.lights,1,0.5), 120, 220); l.userData.ph=i/Q.lights*Math.PI*2; scene.add(l); neon.push(l); }
+  // particles
+  if (parts){ scene.remove(parts); parts.geometry.dispose(); }
+  const M=Q.parts;
+  P={n:M, pos:new Float32Array(M*3), col:new Float32Array(M*3), vel:new Float32Array(M*3), life:new Float32Array(M), next:0};
+  for (let i=0;i<M;i++) P.pos[i*3+1]=-99999;
+  const pg=new THREE.BufferGeometry();
+  pg.setAttribute('position',new THREE.BufferAttribute(P.pos,3).setUsage(THREE.DynamicDrawUsage));
+  pg.setAttribute('color',new THREE.BufferAttribute(P.col,3).setUsage(THREE.DynamicDrawUsage));
+  parts=new THREE.Points(pg,new THREE.PointsMaterial({size:0.5,map:dotTex,alphaTest:0.01,vertexColors:true,transparent:true,blending:THREE.AdditiveBlending,depthWrite:false}));
+  parts.frustumCulled=false; scene.add(parts);
+  sizeAll();
+  toast('איכות: '+Q.name+' · '+N.toLocaleString()+' אסטרואידים');
+  sendState();
+}
+
+// neon tunnel rings (glow with bloom)
+{
+  const rg=new THREE.TorusGeometry(1,0.012,6,64);
+  for (let i=0;i<22;i++){
+    const m=new THREE.Mesh(rg,new THREE.MeshBasicMaterial({color:new THREE.Color().setHSL(i/22,1,0.6).multiplyScalar(2.2)}));
+    m.position.z=-i*120; scene.add(m); rings.push(m);
+  }
+}
+
+/* ================= particles ================= */
+const dotTex=(()=>{ const c=document.createElement('canvas'); c.width=c.height=32; const x=c.getContext('2d');
+  const g=x.createRadialGradient(16,16,0,16,16,16); g.addColorStop(0,'#fff'); g.addColorStop(.4,'rgba(255,255,255,.6)'); g.addColorStop(1,'rgba(255,255,255,0)');
+  x.fillStyle=g; x.fillRect(0,0,32,32); return new THREE.CanvasTexture(c); })();
+function emit(x,y,z,vx,vy,vz,r,g,b,life){
+  const i=P.next; P.next=(P.next+1)%P.n;
+  P.pos[i*3]=x; P.pos[i*3+1]=y; P.pos[i*3+2]=z;
+  P.vel[i*3]=vx; P.vel[i*3+1]=vy; P.vel[i*3+2]=vz;
+  P.col[i*3]=r; P.col[i*3+1]=g; P.col[i*3+2]=b; P.life[i]=life;
+}
+function boom(x,y,z,size){
+  const n=Math.min(P.n/4, 40+Q.parts/60)|0;
+  for (let i=0;i<n;i++){ const v=new THREE.Vector3(rnd(-1,1),rnd(-1,1),rnd(-1,1)).normalize().multiplyScalar(rnd(5,30)*size);
+    const h=Math.random(); emit(x,y,z,v.x,v.y,v.z+speed*0.3, 3, 1+h*1.2, 0.2+h*0.3, rnd(0.6,1.4)); }
+}
+function updateParts(dt){
+  const p=P.pos, v=P.vel, c=P.col, L=P.life;
+  for (let i=0;i<P.n;i++){
+    if (L[i]<=0) continue;
+    L[i]-=dt;
+    if (L[i]<=0){ p[i*3+1]=-99999; continue; }
+    p[i*3]+=v[i*3]*dt; p[i*3+1]+=v[i*3+1]*dt; p[i*3+2]+=(v[i*3+2]+speed)*dt;
+    const f=1-2.2*dt; c[i*3]*=f; c[i*3+1]*=f; c[i*3+2]*=f;
+  }
+  parts.geometry.attributes.position.needsUpdate=true; parts.geometry.attributes.color.needsUpdate=true;
+}
+
+/* ================= lasers ================= */
+const boltG=new THREE.CylinderGeometry(0.12,0.12,7,6); boltG.rotateX(Math.PI/2);
+const boltM=new THREE.MeshBasicMaterial({color:new THREE.Color(4,0.4,0.6)});
+const bolts=[]; for (let i=0;i<40;i++){ const m=new THREE.Mesh(boltG,boltM); m.visible=false; scene.add(m); bolts.push(m); }
+let fireT=0, boltSide=1;
+function fire(){
+  const b=bolts.find(b=>!b.visible); if (!b) return;
+  boltSide=-boltSide; b.position.set(ship.position.x+boltSide*2.6, ship.position.y, ship.position.z-3); b.visible=true;
+}
+
+/* ================= game ================= */
+let state='ready', input={s:0,p:0,g:0,b:0}, lastIn=0;
+let speed=70, score=0, kills=0, shields=3, inv=0, t=0;
+const vel=new THREE.Vector2(), m4=new THREE.Matrix4(), e3=new THREE.Euler(), qq=new THREE.Quaternion(), v3=new THREE.Vector3(), s3=new THREE.Vector3();
+
+function start(){
+  if (state==='play') return;
+  state='play'; speed=70; score=0; kills=0; shields=3; inv=2; t=0;
+  ship.position.set(0,0,0); ship.visible=true; vel.set(0,0);
+  for (let i=0;i<N;i++) placeAst(i,false);
+  hideMsg(); toast('ג\'ויסטיק = תנועה · 🔥 = ירי',4000); sendState();
+}
+function gameOver(){
+  state='over'; ship.visible=false; boom(ship.position.x,ship.position.y,0,2.5); buzz(600);
+  showMsg('💥 החללית התפוצצה<br>ניקוד: '+Math.round(score)+'<br>FPS ממוצע: '+avgFps+' · איכות '+Q.name+
+          '<br><span style="font-size:.7em;color:#ccc">"שוב" או "איכות" בטלפון</span>');
+  sendState();
+}
+
+function update(dt){
+  if (performance.now()-lastIn>1000 && !keys.size) input={s:0,p:0,g:0,b:0};
+  const I=keyInput()||input;
+  t+=dt;
+  const play = state==='play';
+  if (play){
+    speed=Math.min(240, 70+t*2.2); score+=speed*dt*0.1;
+    vel.x+=(I.s*55-vel.x)*Math.min(1,6*dt); vel.y+=(I.p*40-vel.y)*Math.min(1,6*dt);
+    ship.position.x=clamp(ship.position.x+vel.x*dt,-SHIP_X,SHIP_X);
+    ship.position.y=clamp(ship.position.y+vel.y*dt,-SHIP_Y,SHIP_Y);
+    ship.rotation.z=-vel.x*0.012; ship.rotation.x=vel.y*0.01;
+    fireT-=dt; if (I.g && fireT<=0){ fire(); fireT=0.11; }
+    if (inv>0){ inv-=dt; ship.visible = Math.floor(inv*12)%2===0 || inv<=0; }
+    for (let k=0;k<Q.trail;k++)
+      emit(ship.position.x+rnd(-0.8,0.8), ship.position.y+rnd(-0.2,0.2), 2.8, rnd(-2,2), rnd(-2,2), rnd(10,30), 0.3, 0.9, 2.2, rnd(0.2,0.5));
+  } else speed+=(30-speed)*Math.min(1,dt);
+
+  // bolts
+  const live=[];
+  for (const b of bolts){ if (!b.visible) continue; b.position.z-=420*dt; if (b.position.z<-700) b.visible=false; else live.push(b); }
+
+  // asteroids: move, spin, collide — every instance, every frame (this is the CPU stress)
+  const sx=ship.position.x, sy=ship.position.y, dz=speed*dt, me=m4.elements;
+  for (let i=0;i<N;i++){
+    let z=A.z[i]+dz;
+    if (z>30){ placeAst(i,true); z=A.z[i]; }
+    A.z[i]=z; A.rx[i]+=A.vr[i]*dt; A.ry[i]+=A.vr[i]*0.7*dt;
+    const s=A.s[i], x=A.x[i], y=A.y[i];
+    if (play && inv<=0 && z>-s-2 && z<s+2){
+      const dx=x-sx, dy=y-sy;
+      if (dx*dx+dy*dy < (s*0.8+1.4)**2){
+        shields--; inv=1.6; buzz(250); boom(x,y,z,1.4); placeAst(i,true); toast(shields>0?'💥 פגיעה! נשארו '+shields+' מגנים':'',1500);
+        if (shields<=0){ gameOver(); }
+        continue;
+      }
+    }
+    for (let j=0;j<live.length;j++){
+      const b=live[j], bz=b.position.z;
+      if (z>bz-s-4 && z<bz+s+4){ const dx=x-b.position.x, dy=y-b.position.y;
+        if (dx*dx+dy*dy < (s+0.6)**2){ boom(x,y,z,s/3); b.visible=false; live.splice(j,1); kills++; score+=50; placeAst(i,true); break; } }
+    }
+    e3.set(A.rx[i],A.ry[i],0); qq.setFromEuler(e3); v3.set(A.x[i],A.y[i],A.z[i]); s3.set(s,s*0.85,s);
+    m4.compose(v3,qq,s3); ast.setMatrixAt(i,m4);
+  }
+  ast.instanceMatrix.needsUpdate=true;
+
+  for (const r of rings){ r.position.z+=dz; if (r.position.z>40) r.position.z-=22*120;
+    const R=Math.max(spreadX,spreadY)+20; r.scale.set(R,R*0.62,1); r.rotation.z+=dt*0.1; }
+  neon.forEach((l,i)=>{ const a=t*0.8+l.userData.ph; l.position.set(Math.cos(a)*spreadX*0.8, Math.sin(a*1.3)*spreadY*0.8, -150-((t*120+i*90)%900)); });
+  stars.rotation.z+=dt*0.01;
+  updateParts(dt);
+
+  // camera follows
+  camera.position.x+=(sx*0.75-camera.position.x)*Math.min(1,4*dt);
+  camera.position.y+=(sy*0.75+4-camera.position.y)*Math.min(1,4*dt);
+  camera.lookAt(sx*0.85, sy*0.85, -40);
+}
+
+/* ================= FPS meter ================= */
+let frames=0, fpsT=0, fps=0, avgFps=0, hist=[];
+function meter(dt){
+  frames++; fpsT+=dt;
+  if (fpsT>=0.5){ fps=Math.round(frames/fpsT); frames=0; fpsT=0; hist.push(fps); if (hist.length>10) hist.shift();
+    avgFps=Math.round(hist.reduce((a,b)=>a+b,0)/hist.length);
+    const col=fps>=50?'#5f5':fps>=30?'#ff5':'#f55';
+    $('fps').innerHTML='<b style="color:'+col+'">'+fps+' FPS</b><br>avg '+avgFps+' · '+Math.round(innerWidth*Q.scale)+'×'+Math.round(innerHeight*Q.scale)+
+      '<br>'+N.toLocaleString()+' rocks · '+Q.stars.toLocaleString()+' stars · '+Q.lights+' lights'+(Q.bloom?' · bloom':'');
+  }
+  $('hud').innerHTML='ניקוד: '+Math.round(score)+'<br>מגנים: '+'❤️'.repeat(Math.max(0,shields))+'<br>איכות: '+Q.name;
+}
+
+let last=performance.now();
+function loop(now){
+  const dt=Math.min(0.05,(now-last)/1000); last=now;
+  update(dt);
+  if (Q.bloom) composer.render(); else renderer.render(scene,camera);
+  meter((now-last0)/1000); last0=now;
+  requestAnimationFrame(loop);
+}
+let last0=performance.now();
+
+/* ================= messages ================= */
+function showMsg(h){ $('msg').innerHTML='<div class="box">'+h+'</div>'; }
+function hideMsg(){ $('msg').innerHTML=''; }
+let tT=0; function toast(s,ms){ if(!s) return; const e=$('toast'); e.textContent=s; e.classList.add('on'); clearTimeout(tT); tT=setTimeout(()=>e.classList.remove('on'),ms||2000); }
+
+/* ================= keyboard (testing) ================= */
+const keys=new Set();
+addEventListener('keydown',e=>{ keys.add(e.key); if (e.key==='Enter') start(); if (e.key==='q') nextQ(); if (e.key==='Escape') location.href='/?room='+code; });
+addEventListener('keyup',e=>keys.delete(e.key));
+function keyInput(){
+  if (!keys.size) return null;
+  return { s:(keys.has('ArrowRight')?1:0)-(keys.has('ArrowLeft')?1:0), p:(keys.has('ArrowUp')?1:0)-(keys.has('ArrowDown')?1:0), g:keys.has(' ')?1:0, b:0 };
+}
+function nextQ(){ qi=(qi+1)%QUALITY.length; applyQuality(); }
+
+/* ================= network ================= */
+let ws=null, player=false;
+function send(o){ if (ws && ws.readyState===1) ws.send(JSON.stringify(o)); }
+function buzz(ms){ if (player) send({t:'bz',ms}); }
+function sendState(){
+  if (!player) return;
+  send({t:'st', g:'stress', ctl:'stick', st:state,
+    start: state==='ready' ? 'התחל' : state==='over' ? 'שוב' : '',
+    info: fps+' FPS · ניקוד '+Math.round(score), gas:'🔥 ירי', x:'איכות: '+Q.name});
+}
+function connect(){
+  ws=new WebSocket(WS_URL);
+  ws.onmessage=ev=>{
+    let d; try{ d=JSON.parse(ev.data); }catch(e){ return; }
+    if (d.t==='join'){ player=true; if (state==='ready') showMsg('🚀 שדה האסטרואידים<br>לחצו "התחל" בטלפון<br><span style="font-size:.7em;color:#ccc">"איכות" מעלה את העומס על הטלוויזיה</span>'); sendState(); }
+    if (d.t==='leave'){ player=false; showMsg('📱 הטלפון התנתק<br>סורקים שוב את הקוד '+code); }
+    if (d.t==='in'){ input={s:+d.s||0,p:+d.p||0,g:+d.g||0,b:+d.b||0}; lastIn=performance.now(); }
+    if (d.t==='start') start();
+    if (d.t==='x') nextQ();
+    if (d.t==='menu') location.href='/?room='+code;
+  };
+  ws.onclose=ev=>{ player=false; if (ev.code===4000) return; setTimeout(connect,1500); };
+}
+
+applyQuality();
+showMsg('🚀 שדה האסטרואידים<br>מחכה לטלפון… (קוד '+code+')');
+connect();
+setInterval(sendState,300);
+requestAnimationFrame(loop);
+window.__ready=true;
+</script>
+</body>
+</html>

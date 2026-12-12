@@ -41,6 +41,9 @@ button{font-family:inherit;cursor:pointer;border:0}
 #brake{left:3vw;background:#c0392b}
 #gas{right:3vw;background:#27ae60}
 .pedal.on{filter:brightness(1.35);transform:scale(.97)}
+#stick{position:absolute;left:3vw;top:8vh;height:84vh;width:30vw;border-radius:26px;background:#1d2531;touch-action:none}
+#stick:before{content:"";position:absolute;left:50%;top:50%;width:min(26vw,62vh);height:min(26vw,62vh);transform:translate(-50%,-50%);border-radius:50%;border:4px solid #3a4658}
+#knob{position:absolute;left:50%;top:50%;width:min(11vw,26vh);height:min(11vw,26vh);transform:translate(-50%,-50%);border-radius:50%;background:radial-gradient(circle at 35% 35%,#8fb4ff,#2d6cdf);box-shadow:0 6px 18px #000a;pointer-events:none}
 #mid{position:absolute;left:32vw;right:32vw;top:0;bottom:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;touch-action:none}
 #padStatus{font-size:16px;color:#9fd;min-height:20px}
 #wheel{width:23vh;height:23vh;border-radius:50%;border:10px solid #ddd;position:relative;transition:transform .05s linear}
@@ -79,6 +82,7 @@ button{font-family:inherit;cursor:pointer;border:0}
   </div>
   <div id="ctl" hidden>
     <button class="pedal" id="brake">ברקס</button>
+    <div id="stick" hidden><div id="knob"></div></div>
     <div id="mid">
       <div id="padStatus">מתחבר…</div>
       <div id="wheel"></div>
@@ -86,8 +90,10 @@ button{font-family:inherit;cursor:pointer;border:0}
       <div class="row" id="games" hidden>
         <button class="btn game" data-g="race">🏁 מירוץ</button>
         <button class="btn game" data-g="b52">✈️ B-52</button>
+        <button class="btn game" data-g="stress">🚀 אסטרואידים</button>
       </div>
       <button class="btn" id="startBtn" hidden>התחל מירוץ</button>
+      <button class="btn" id="xBtn" hidden></button>
       <div class="row">
         <button class="btn" id="calBtn">כיול הגה</button>
         <button class="btn" id="invBtn">הפוך היגוי</button>
@@ -351,6 +357,7 @@ function initTV(){
     if (d.t==='menu') toMenu();
     if (d.t==='game'){
       if (d.g==='b52'){ location.href='/b52/?room='+code; return; }
+      if (d.g==='stress'){ location.href='/stress/?room='+code; return; }
       if (d.g==='race' && state==='menu'){ state='ready'; showMsg('<div class="box">🏁 מירוץ<br>לחצו "התחל מירוץ" בטלפון</div>'); sendState(); }
     }
   }
@@ -372,7 +379,7 @@ function initTV(){
    ========================================================= */
 function initPad(){
   $('pad').hidden=false;
-  let ws=null, closedForGood=false, steer=0, gas=0, brk=0, a0=null, raw=null, p0=null, praw=null, pitch=0, hasMotion=false, inv=false;
+  let ws=null, closedForGood=false, mode='tilt', steer=0, gas=0, brk=0, a0=null, raw=null, p0=null, praw=null, pitch=0, hasMotion=false, inv=false;
   try{ inv = localStorage.getItem('tvrace-inv')==='1'; }catch(e){}
 
   const checkRot=()=>{ $('rotate').hidden = innerWidth>=innerHeight || $('ctl').hidden; };
@@ -396,6 +403,7 @@ function initPad(){
 
   /* ---- tilt steering: in-plane rotation of the phone, like a wheel ---- */
   function onMotion(e){
+    if (mode==='stick') return;
     const g=e.accelerationIncludingGravity; if(!g||g.x==null) return;
     if (Math.hypot(g.x,g.y)<2) return;               // phone lying flat: ignore
     hasMotion=true; raw=Math.atan2(g.x,g.y);
@@ -418,7 +426,7 @@ function initPad(){
   /* touch fallback steering in the middle area */
   const mid=$('mid');
   mid.addEventListener('pointermove',e=>{
-    if (hasMotion || !e.buttons) return;
+    if (hasMotion || !e.buttons || mode==='stick') return;
     const r=mid.getBoundingClientRect();
     steer=Math.max(-1,Math.min(1,(e.clientX-(r.left+r.width/2))/(r.width/2)));
     $('wheel').style.transform='rotate('+(steer*90)+'deg)';
@@ -437,6 +445,26 @@ function initPad(){
 
   $('startBtn').onclick=()=>{ send({t:'start'}); if(raw!==null){ a0=raw; p0=praw; } };
   $('homeBtn').onclick=()=>send({t:'menu'});
+  $('xBtn').onclick=()=>send({t:'x'});
+
+  /* ---- on-screen joystick (multi-touch, works together with the fire button) ---- */
+  const stk=$('stick'), knob=$('knob'); let stickId=null;
+  function moveStick(e){
+    const r=stk.getBoundingClientRect(), R=Math.min(r.width,r.height)*0.36;
+    let dx=e.clientX-(r.left+r.width/2), dy=e.clientY-(r.top+r.height/2); const d=Math.hypot(dx,dy);
+    if (d>R){ dx*=R/d; dy*=R/d; }
+    knob.style.transform='translate(calc(-50% + '+dx+'px), calc(-50% + '+dy+'px))';
+    steer=dx/R; pitch=-dy/R;
+  }
+  stk.addEventListener('pointerdown',e=>{ e.preventDefault(); stickId=e.pointerId; try{stk.setPointerCapture(e.pointerId);}catch(_){} moveStick(e); });
+  stk.addEventListener('pointermove',e=>{ if (e.pointerId===stickId) moveStick(e); });
+  ['pointerup','pointercancel'].forEach(t=>stk.addEventListener(t,e=>{ if (e.pointerId!==stickId) return;
+    stickId=null; steer=0; pitch=0; knob.style.transform='translate(-50%,-50%)'; }));
+  function setMode(m){
+    if (m===mode) return; mode=m; const st=m==='stick';
+    stk.hidden=!st; $('brake').hidden=st; $('wheel').hidden=st; $('calBtn').hidden=st; $('invBtn').hidden=st;
+    steer=0; pitch=0; knob.style.transform='translate(-50%,-50%)'; $('wheel').style.transform='';
+  }
   document.querySelectorAll('.game').forEach(b=>b.onclick=()=>{ send({t:'game',g:b.dataset.g}); if(raw!==null){ a0=raw; p0=praw; } });
   // re-zero the wheel whenever the phone flips orientation
   if (screen.orientation) screen.orientation.addEventListener('change',()=>{ a0=null; p0=null; });
@@ -456,6 +484,8 @@ function initPad(){
       if (d.t==='tvback'){ setPS('מחובר לטלוויזיה ✔'); return; }
       if (d.t==='bz' && navigator.vibrate) navigator.vibrate(d.ms||80);
       if (d.t==='st'){
+        setMode(d.ctl==='stick'?'stick':'tilt');
+        $('xBtn').hidden = !d.x; if (d.x) $('xBtn').textContent = d.x;
         $('games').hidden = d.st!=='menu';
         $('homeBtn').hidden = d.st==='menu';
         $('startBtn').hidden = !d.start;
