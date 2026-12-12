@@ -6,7 +6,6 @@
 <title>מירוץ בטלוויזיה – הטלפון הוא ההגה</title>
 <meta name="description" content="משחק מירוץ שמוקרן על הטלוויזיה החכמה, והטלפון משמש כהגה. סורקים קוד ומתחילים לנסוע, בלי התקנה.">
 <meta name="theme-color" content="#111">
-<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
@@ -17,10 +16,10 @@ button{font-family:inherit;cursor:pointer;border:0}
 /* ---------- TV ---------- */
 #cv{position:fixed;inset:0;width:100%;height:100%;display:block}
 .overlay{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center}
-#lobby{background:rgba(10,14,20,.82)}
-#lobby h1{font-size:52px}
+#lobby{background:rgba(10,14,20,.82);gap:min(14px,1.5vh)}
+#lobby h1{font-size:min(52px,6vh)}
 .qr{background:#fff;padding:10px;border-radius:14px;line-height:0}
-.qr svg{width:300px;height:300px}
+.qr svg{width:min(300px,42vh);height:min(300px,42vh)}
 .code{font-size:30px}
 .code b{font-size:48px;letter-spacing:10px;color:#ffd23f;direction:ltr;display:inline-block}
 .status{font-size:24px;color:#9fd;min-height:30px}
@@ -95,7 +94,7 @@ button{font-family:inherit;cursor:pointer;border:0}
 </div>
 
 <script>
-const PREFIX = 'arnon-tvrace-';
+const WS_BASE = (location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws';
 const LAPS = 3;
 const params = new URLSearchParams(location.search);
 const padCode = params.get('c');
@@ -298,34 +297,32 @@ function initTV(){
   function goFull(){ const d=document.documentElement; (d.requestFullscreen||d.webkitRequestFullscreen||(()=>{})).call(d); }
   $('fsBtn').onclick=goFull;
 
-  /* ---- networking ---- */
-  let peer=null, conn=null, code='';
+  /* ---- networking: WebSocket room on our Cloudflare Worker ---- */
+  let ws=null, code='', player=false;
   function setStatus(t){ $('lobbyStatus').textContent=t; }
-  function host(){
-    code = String(Math.floor(1000+Math.random()*9000));
-    peer = new Peer(PREFIX+code);
-    peer.on('open',()=>{
+  function send(o){ if (ws && ws.readyState===1) ws.send(JSON.stringify(o)); }
+  function host(newCode){
+    if (newCode || !code) code = String(Math.floor(1000+Math.random()*9000));
+    ws = new WebSocket(WS_BASE+'?role=tv&room='+code);
+    ws.onopen=()=>{
       $('code').textContent=code;
       const url = location.origin+location.pathname+'?c='+code;
       const q = qrcode(0,'M'); q.addData(url); q.make();
       $('qr').innerHTML = q.createSvgTag(6,2);
-      setStatus('מחכה לשחקן…');
-    });
-    peer.on('error',e=>{
-      if (e.type==='unavailable-id'){ peer.destroy(); host(); return; }
-      if (e.type==='peer-unavailable') return;
-      setStatus('בעיית חיבור ('+e.type+'), מנסה שוב…');
-      if (['network','server-error','socket-error','socket-closed'].includes(e.type)) setTimeout(()=>{ try{peer.reconnect();}catch(_){} },3000);
-    });
-    peer.on('disconnected',()=>setTimeout(()=>{ try{peer.reconnect();}catch(_){} },1500));
-    peer.on('connection',c=>{
-      c.on('open',()=>{
-        if (conn && conn.open){ c.send({t:'full'}); setTimeout(()=>c.close(),400); return; }
-        conn=c; onJoin();
-      });
-      c.on('data',d=>{ if(c===conn) onData(d); });
-      c.on('close',()=>{ if(c===conn){ conn=null; onLeave(); } });
-    });
+      if (!player) setStatus('מחכה לשחקן…');
+    };
+    ws.onmessage=ev=>{
+      let d; try{ d=JSON.parse(ev.data); }catch(e){ return; }
+      if (d.t==='taken'){ ws.onclose=null; ws.close(); host(true); return; }
+      if (d.t==='join'){ player=true; onJoin(); return; }
+      if (d.t==='leave'){ player=false; onLeave(); return; }
+      onData(d);
+    };
+    ws.onclose=()=>{
+      if (player){ player=false; onLeave(); }
+      setStatus('החיבור לשרת נותק, מתחבר שוב…');
+      setTimeout(()=>host(false),1500);
+    };
   }
   function onJoin(){
     $('lobby').hidden=true;
@@ -342,9 +339,9 @@ function initTV(){
     if (d.t==='start') startRace();
   }
   function sendState(){
-    if (conn&&conn.open) conn.send({t:'st',st:state,lap:Math.min(lap+1,LAPS),laps:LAPS,v:Math.round(Math.abs(car.v)/4)});
+    if (player) send({t:'st',st:state,lap:Math.min(lap+1,LAPS),laps:LAPS,v:Math.round(Math.abs(car.v)/4)});
   }
-  function buzz(ms){ if (conn&&conn.open) conn.send({t:'bz',ms}); }
+  function buzz(ms){ if (player) send({t:'bz',ms}); }
   setInterval(sendState,250);
   host();
 }
@@ -354,7 +351,7 @@ function initTV(){
    ========================================================= */
 function initPad(){
   $('pad').hidden=false;
-  let peer=null, conn=null, steer=0, gas=0, brk=0, a0=null, raw=null, hasMotion=false, inv=false, tvState='';
+  let ws=null, closedForGood=false, steer=0, gas=0, brk=0, a0=null, raw=null, hasMotion=false, inv=false;
   try{ inv = localStorage.getItem('tvrace-inv')==='1'; }catch(e){}
 
   const checkRot=()=>{ $('rotate').hidden = innerWidth>=innerHeight || $('ctl').hidden; };
@@ -412,38 +409,40 @@ function initPad(){
   pedal($('gas'),v=>gas=v); pedal($('brake'),v=>brk=v);
   addEventListener('contextmenu',e=>e.preventDefault());
 
-  $('startBtn').onclick=()=>{ if(conn&&conn.open){ conn.send({t:'start'}); if(raw!==null) a0=raw; } };
+  $('startBtn').onclick=()=>{ send({t:'start'}); if(raw!==null) a0=raw; };
+  // re-zero the wheel whenever the phone flips orientation
+  if (screen.orientation) screen.orientation.addEventListener('change',()=>{ a0=null; });
+  addEventListener('orientationchange',()=>{ a0=null; });
 
-  /* ---- networking ---- */
+  /* ---- networking: WebSocket room on our Cloudflare Worker ---- */
+  function send(o){ if (ws && ws.readyState===1) ws.send(JSON.stringify(o)); }
   function connect(){
+    if (closedForGood) return;
     setPS('מתחבר…');
-    peer=new Peer();
-    peer.on('open',openConn);
-    peer.on('error',e=>{
-      if (e.type==='peer-unavailable') setPS('לא נמצא משחק עם הקוד '+padCode+'. בדקו שהטלוויזיה פתוחה.');
-      else setPS('בעיית חיבור ('+e.type+')');
-      setTimeout(()=>{ if(!(conn&&conn.open)) { if(peer.disconnected) try{peer.reconnect();}catch(_){} openConn(); } },3000);
-    });
-  }
-  function openConn(){
-    if (conn&&conn.open) return;
-    conn=peer.connect(PREFIX+padCode,{reliable:false,serialization:'json'});
-    conn.on('open',()=>setPS('מחובר לטלוויזיה ✔'));
-    conn.on('data',d=>{
-      if (!d) return;
-      if (d.t==='full'){ setPS('כבר יש שחקן מחובר במשחק הזה'); return; }
+    ws = new WebSocket(WS_BASE+'?role=pad&room='+encodeURIComponent(padCode));
+    ws.onopen=()=>setPS('מחובר לטלוויזיה ✔');
+    ws.onmessage=ev=>{
+      let d; try{ d=JSON.parse(ev.data); }catch(e){ return; }
+      if (d.t==='notv'){ setPS('לא נמצא משחק עם הקוד '+padCode+'. בדקו שהטלוויזיה פתוחה.'); return; }
+      if (d.t==='tvgone'){ setPS('הטלוויזיה התנתקה, מחכה…'); return; }
       if (d.t==='bz' && navigator.vibrate) navigator.vibrate(d.ms||80);
       if (d.t==='st'){
-        tvState=d.st;
         $('startBtn').hidden = !(d.st==='ready'||d.st==='finished');
         $('startBtn').textContent = d.st==='finished' ? 'שוב' : 'התחל מירוץ';
         $('info').textContent = (d.st==='race'||d.st==='countdown') ? ('הקפה '+d.lap+'/'+d.laps+' · '+d.v+' קמ"ש') : ' ';
       }
-    });
-    conn.on('close',()=>{ setPS('מנותק, מתחבר שוב…'); setTimeout(openConn,1500); });
+    };
+    ws.onclose=ev=>{
+      if (ev.code===4000){ closedForGood=true; setPS('טלפון אחר התחבר למשחק במקומך'); return; }
+      if (ev.code!==4004) setPS('מנותק, מתחבר שוב…');
+      setTimeout(connect, ev.code===4004 ? 3000 : 1500);
+    };
   }
+  // controls: sent on change (max ~30/s) plus a heartbeat every 400ms
+  let lastSent='', lastT=0;
   setInterval(()=>{
-    if (conn&&conn.open) conn.send({t:'in',s:+steer.toFixed(2),g:gas,b:brk});
+    const m={t:'in',s:+steer.toFixed(2),g:gas,b:brk}, k=m.s+'|'+m.g+'|'+m.b, now=Date.now();
+    if (k!==lastSent || now-lastT>400){ send(m); lastSent=k; lastT=now; }
   },33);
 }
 </script>
