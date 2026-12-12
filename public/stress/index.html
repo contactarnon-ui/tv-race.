@@ -62,9 +62,15 @@ scene.fog = new THREE.Fog(0x02030a, 300, 1500);
 const camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.5, 4000);
 camera.position.set(0,4,16);
 
-const composer = new EffectComposer(renderer);
+// Many TV graphics chips cannot draw into "half float" buffers, and the glow (bloom) then renders black.
+// Detect that and fall back to ordinary 8-bit buffers.
+const ext = renderer.extensions;
+const halfOK = ext.has('EXT_color_buffer_half_float') || ext.has('EXT_color_buffer_float');
+const RT_TYPE = halfOK ? THREE.HalfFloatType : THREE.UnsignedByteType;
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(innerWidth, innerHeight, {type:RT_TYPE}));
 composer.addPass(new RenderPass(scene, camera));
 const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.75, 0.4, 0.85);
+if (!halfOK) [bloom.renderTargetBright, ...bloom.renderTargetsHorizontal, ...bloom.renderTargetsVertical].forEach(rt=>{ rt.texture.type=THREE.UnsignedByteType; });
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
 
@@ -281,7 +287,7 @@ function meter(dt){
     avgFps=Math.round(hist.reduce((a,b)=>a+b,0)/hist.length);
     const col=fps>=50?'#5f5':fps>=30?'#ff5':'#f55';
     $('fps').innerHTML='<b style="color:'+col+'">'+fps+' FPS</b><br>avg '+avgFps+' · '+Math.round(innerWidth*Q.scale)+'×'+Math.round(innerHeight*Q.scale)+
-      '<br>'+N.toLocaleString()+' rocks · '+Q.stars.toLocaleString()+' stars · '+Q.lights+' lights'+(Q.bloom?' · bloom':'');
+      '<br>'+N.toLocaleString()+' rocks · '+Q.stars.toLocaleString()+' stars · '+Q.lights+' lights'+(Q.bloom?(halfOK?' · bloom':' · bloom 8bit'):'');
   }
   $('hud').innerHTML='ניקוד: '+Math.round(score)+'<br>מגנים: '+'❤️'.repeat(Math.max(0,shields))+'<br>איכות: '+Q.name;
 }
