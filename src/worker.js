@@ -109,6 +109,13 @@ export default {
       if (!/^\d{4}$/.test(room)) return new Response("Bad room", { status: 400 });
       return env.ROOM.get(env.ROOM.idFromName((url.searchParams.get("game") === "namal" ? "namal-" : "") + room)).fetch(request);
     }
+    // voice maker: passes the owner's request to Gemini when the browser may not call it directly. Nothing is stored.
+    if (url.pathname === "/namal/tts" && request.method === "POST") {
+      const key = request.headers.get("x-goog-api-key") || "";
+      if (!key || request.headers.get("origin") !== url.origin) return new Response("Forbidden", { status: 403 });
+      const r = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", { method: "POST", headers: { "x-goog-api-key": key, "content-type": "application/json" }, body: request.body });
+      return new Response(r.body, { status: r.status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+    }
     return env.ASSETS.fetch(request);
   },
 };
