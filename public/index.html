@@ -99,6 +99,7 @@ body.dual #mid{left:34vw;right:34vw}
         <button class="btn game" data-g="b52">✈️ B-52</button>
         <button class="btn game" data-g="stress">🚀 אסטרואידים</button>
         <button class="btn game" data-g="drone">🚁 רחפן</button>
+        <button class="btn game" data-g="namal">🌆 נמל כפול</button>
       </div>
       <button class="btn" id="startBtn" hidden>התחל מירוץ</button>
       <button class="btn" id="xBtn" hidden></button>
@@ -368,6 +369,7 @@ function initTV(){
       if (d.g==='b52'){ location.href='/b52/?room='+code; return; }
       if (d.g==='stress'){ location.href='/stress/?room='+code; return; }
       if (d.g==='drone'){ location.href='/drone/?room='+code; return; }
+      if (d.g==='namal'){ location.href='/namal/?room='+code; return; }
       if (d.g==='race' && state==='menu'){ state='ready'; showMsg('<div class="box">🏁 מירוץ<br>לחצו "התחל מירוץ" בטלפון</div>'); sendState(); }
     }
   }
@@ -484,7 +486,7 @@ function initPad(){
     if (st && ws && ws.readyState===1) setPS('מחובר לטלוויזיה ✔');
     document.querySelectorAll('.knb').forEach(k=>k.style.transform='translate(-50%,-50%)'); $('wheel').style.transform='';
   }
-  document.querySelectorAll('.game').forEach(b=>b.onclick=()=>{ send({t:'game',g:b.dataset.g}); if(raw!==null){ a0=raw; p0=praw; } });
+  document.querySelectorAll('.game').forEach(b=>b.onclick=()=>{ send({t:'game',g:b.dataset.g}); if (b.dataset.g==='namal'){ closedForGood=true; setTimeout(()=>location.href='/namal/pad/?c='+padCode,400); return; } if(raw!==null){ a0=raw; p0=praw; } });
   // re-zero the wheel whenever the phone flips orientation
   if (screen.orientation) screen.orientation.addEventListener('change',()=>{ a0=null; p0=null; });
   addEventListener('orientationchange',()=>{ a0=null; p0=null; });

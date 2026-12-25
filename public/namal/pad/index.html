@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><title>נמל כפול – שלט</title><meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover"><meta name="theme-color" content="#12181a">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;700;900&display=swap">
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;touch-action:none;background:#12181a;color:#f3f1ea;font:500 16px/1.4 Rubik,"Segoe UI",Arial,sans-serif;--c:#ffb43a}[hidden]{display:none!important}
+button{font:inherit;color:inherit;border:0;touch-action:none}
+#join{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:18px;padding:24px;text-align:center;background:#12181a;z-index:5}#join h1{margin:0;font-size:44px;font-weight:900;line-height:1}#join p{margin:0;color:#c9d0cc;max-width:30ch}
+#join input{font:900 34px Rubik,Arial;letter-spacing:.2em;width:6em;text-align:center;background:#232c2e;color:#fff;border:2px solid #55605f;border-radius:12px;padding:10px;user-select:text;-webkit-user-select:text;touch-action:auto}
+.big{background:var(--c);color:#161003;font-size:22px;font-weight:700;border-radius:14px;min-height:60px;padding:0 34px}
+#look{position:fixed;inset:0;background:radial-gradient(circle at 50% 55%,#263234,#12181a 70%)}#look span{position:absolute;left:0;right:0;top:44%;text-align:center;color:#6f7b79;font-size:14px;pointer-events:none;padding:0 30%}
+#top{position:fixed;top:max(8px,env(safe-area-inset-top));left:max(10px,env(safe-area-inset-left));right:max(10px,env(safe-area-inset-right));display:flex;gap:8px;align-items:center;z-index:3}#top button{min-width:50px;height:44px;padding:0 12px;border-radius:10px;background:#2b3638;font-size:15px}#who{flex:1;min-width:0;text-align:center;font-weight:700;color:var(--c);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#hp{position:fixed;top:calc(max(8px,env(safe-area-inset-top)) + 50px);left:25%;right:25%;height:5px;border-radius:3px;background:#2b3638;z-index:3;overflow:hidden}#hp i{display:block;height:100%;background:#8fe06a;width:100%}
+#info{position:fixed;top:calc(max(8px,env(safe-area-inset-top)) + 60px);left:0;right:0;text-align:center;font-size:20px;font-weight:700;pointer-events:none;z-index:3}
+#stick{position:fixed;left:calc(max(18px,env(safe-area-inset-left)) + 6px);bottom:calc(max(18px,env(safe-area-inset-bottom)) + 6px);width:min(46vmin,190px);height:min(46vmin,190px);border-radius:50%;background:#1d2628;border:3px solid #4c5958;touch-action:none;z-index:2}#stick i{position:absolute;inset:29%;border-radius:50%;background:var(--c);pointer-events:none}
+#btns{position:fixed;right:max(16px,env(safe-area-inset-right));bottom:max(18px,env(safe-area-inset-bottom));display:grid;grid-template-columns:repeat(3,min(21vmin,84px));grid-auto-rows:min(21vmin,84px);gap:min(2.4vmin,11px);direction:ltr;z-index:2}
+#btns button{border-radius:50%;background:#2b3638;border:2px solid #55625f;font-size:15px;line-height:1.1;font-weight:700;padding:2px}#btns button.m{background:var(--c);border-color:var(--c);color:#161003;font-size:18px}#btns button.on,#btns button.dn{background:#f3f1ea;color:#12181a;border-color:#f3f1ea}#btns button.hot{border-color:var(--c);color:var(--c);box-shadow:0 0 0 3px color-mix(in srgb,var(--c) 40%,transparent)}
+#menu{position:fixed;inset:0;z-index:2;display:grid;place-content:center;justify-items:center;gap:12px;background:#12181a;padding:70px 20px 20px}#menu button:not(.big){background:#2b3638;min-height:50px;border-radius:12px;padding:0 22px;min-width:240px}
+@media(orientation:portrait){#look span{top:34%;padding:0 20%}#stick{width:40vw;height:40vw}#btns{grid-template-columns:repeat(3,15.5vw);grid-auto-rows:15.5vw;gap:2vw;right:3vw}#btns button{font-size:13px}#btns button.m{font-size:15px}}
+</style></head><body>
+<div id="look"><span>גרירה כאן מסובבת את המבט</span></div>
+<div id="top"><button id="pz">עצור</button><button id="mp">מפה</button><div id="who">מתחבר…</div><button id="mu">קול</button></div><div id="hp"><i></i></div><div id="info"></div>
+<div id="stick"><i></i></div><div id="btns"></div>
+<div id="menu" hidden><button class="big" data-e="start">יוצאים לרחוב</button><button data-e="p2"></button><button data-e="split">חלוקת המסך: החלפה</button><button data-e="exit">לכל המשחקים</button></div>
+<div id="join"><h1>נמל כפול</h1><p>הטלפון הוא השלט. הכי נוח להחזיק אותו לרוחב.</p><input id="code" inputmode="numeric" maxlength="4" placeholder="קוד" aria-label="קוד החדר"><button class="big" id="go">התחבר</button><p id="js"></p></div>
+<script>
+{const $=s=>document.querySelector(s),q=new URLSearchParams(location.search);let ws,code=(q.get('c')||'').replace(/\D/g,'').slice(0,4),me=0,st=null,dead=false,id;
+try{id=localStorage.getItem('namal-pad')}catch(e){}if(!id){id=Math.random().toString(36).slice(2,12);try{localStorage.setItem('namal-pad',id)}catch(e){}}
+if(q.get('id'))id=q.get('id').replace(/\W/g,'').slice(0,20);
+$('#code').value=code;if(code.length==4)$('#code').hidden=true;
+const S={x:0,y:0,lx:0,ly:0,b:0},send=o=>{if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))},ev=(k,v)=>{send({t:'e',k,v});navigator.vibrate?.(12)},who=t=>$('#who').textContent=t;
+function connect(){if(dead)return;who('מתחבר…');ws=new WebSocket((location.protocol=='https:'?'wss://':'ws://')+location.host+'/ws?game=namal&role=pad&room='+code+'&id='+id);
+ ws.onmessage=e=>{let d;try{d=JSON.parse(e.data)}catch(_){return}if(d.t=='you'){me=d.n;document.documentElement.style.setProperty('--c',me==2?'#3fd0e6':'#ffb43a');document.body.style.setProperty('--c',me==2?'#3fd0e6':'#ffb43a');who('שחקן '+me);return}
+  if(d.t=='full'){who('כבר מחוברים שני שלטים');dead=true;return}if(d.t=='notv'){who('לא נמצא מסך עם הקוד '+code);return}if(d.t=='tvgone'){who('המסך התנתק, מחכה…');return}if(d.t=='tvback'){who('שחקן '+me);return}
+  if(d.n&&d.n!==me)return;if(d.t=='bz')navigator.vibrate?.(d.ms||80);if(d.t=='st')show(d)};
+ ws.onclose=e=>{if(dead)return;if(e.code===4000){who('השלט נפתח בחלון אחר');dead=true;return}if(e.code!==4004)who('מנותק, מתחבר שוב…');setTimeout(connect,e.code===4004?2500:1200)}}
+// layouts: rows of three, bottom right is under the thumb. [label, bit or event, class]
+const L={foot:g=>[['נשק','next'],[g?'טעינה':'ריצה',g?'reload':64],['רכב','enter','car'],['כיוון',2],['קפיצה',4],[g?'ירי':'מכות',1,'m']],
+ car:()=>[['צופר',32],null,['יציאה','enter'],['בלם יד',4],['בלם',16],['גז',8,'m']],boat:()=>[null,null,['ירידה','enter'],null,['אחורה',16],['גז',8,'m']],pass:()=>[null,null,['יציאה','enter']],swim:()=>[null,null,['סירה','enter','car'],null,null,['מהר',64,'m']],map:()=>[['+','zoom+','m'],['−','zoom-'],['סגור','map']],down:()=>[],menu:()=>[]};
+let key='',aim=false;
+function show(d){st=d;$('#menu').hidden=d.s!='menu';const z=d.s=='car'&&d.k=='boat'?'boat':d.s,k=z+(d.gun||'');if(k!=key){key=k;S.b=0;aim=false;const B=$('#btns');B.innerHTML='';for(const b of L[z](d.gun)){const e=document.createElement(b?'button':'span');if(b){e.textContent=b[0];if(b[2])e.classList.add(b[2]);if(b[1]===2&&!d.gun){e.style.visibility='hidden'}hook(e,b[1])}B.append(e)}}
+ for(const e of document.querySelectorAll('#btns .car')){e.classList.toggle('hot',!!d.near);if(z=='foot')e.textContent=d.near||'רכב'}$('#hp i').style.width=d.hp+'%';$('#hp i').style.background=d.hp<30?'#ff4a2e':'#8fe06a';$('#info').textContent=d.s=='car'||d.s=='pass'?d.v+' קמ״ש':d.s=='foot'?d.w+(d.gun?' · '+(d.am<0?'טוען…':d.am):''):d.s=='down'?'נפגעת. חוזר לרחוב…':d.s=='map'?'גרירה מזיזה את המפה':'';
+ $('#pz').textContent=d.s=='menu'?'תפריט':'עצור';$('#mu').textContent=d.m?'קול כבוי':'קול';$('[data-e=start]').textContent=d.go?'המשך':'יוצאים לרחוב';$('[data-e=p2]').textContent=d.p2=='human'?'שחקן 2: טלפון שני':d.p2=='rival'?'שחקן 2: מחשב יריב':'שחקן 2: מחשב שותף'}
+function hook(e,a){e.addEventListener('pointerdown',v=>{v.preventDefault();e.setPointerCapture(v.pointerId);if(typeof a=='string'){a=='zoom+'?ev('zoom',1):a=='zoom-'?ev('zoom',-1):ev(a);e.classList.add('dn')}else if(a===2){aim=!aim;e.classList.toggle('on',aim);S.b=aim?S.b|2:S.b&~2}else{S.b|=a;e.classList.add('dn');navigator.vibrate?.(10)}flush()});const u=()=>{e.classList.remove('dn');if(typeof a=='number'&&a!==2)S.b&=~a;flush()};e.addEventListener('pointerup',u);e.addEventListener('pointercancel',u)}
+// stick
+{const s=$('#stick'),k=s.firstChild;let pid=null;const mv=v=>{const r=s.getBoundingClientRect(),R=r.width*.38;let x=(v.clientX-r.left-r.width/2)/R,y=(v.clientY-r.top-r.height/2)/R;const l=Math.hypot(x,y);if(l>1){x/=l;y/=l}k.style.transform=`translate(${x*R}px,${y*R}px)`;const z=l<.12?0:1;S.x=x*z;S.y=y*z};s.addEventListener('pointerdown',v=>{pid=v.pointerId;s.setPointerCapture(pid);mv(v)});s.addEventListener('pointermove',v=>{if(v.pointerId===pid)mv(v)});for(const t of['pointerup','pointercancel'])s.addEventListener(t,v=>{if(v.pointerId===pid){pid=null;S.x=S.y=0;k.style.transform='';flush()}})}
+// look
+{const l=$('#look'),P=new Map();l.addEventListener('pointerdown',v=>{l.setPointerCapture(v.pointerId);P.set(v.pointerId,[v.clientX,v.clientY])});l.addEventListener('pointermove',v=>{const o=P.get(v.pointerId);if(!o)return;S.lx+=v.clientX-o[0];S.ly+=v.clientY-o[1];P.set(v.pointerId,[v.clientX,v.clientY])});for(const t of['pointerup','pointercancel'])l.addEventListener(t,v=>P.delete(v.pointerId))}
+let last='',lt=0;function flush(){const m={t:'i',x:+S.x.toFixed(2),y:+S.y.toFixed(2),lx:Math.round(S.lx),ly:Math.round(S.ly),b:S.b},k=JSON.stringify(m),n=Date.now();if(k!==last||n-lt>1500){last=k;lt=n;send(m)}}setInterval(flush,33);
+document.querySelectorAll('[data-e]').forEach(b=>b.addEventListener('click',()=>{ev(b.dataset.e);if(b.dataset.e=='exit')setTimeout(()=>location.href='/?c='+code,150)}));
+$('#pz').addEventListener('click',()=>{if(st&&st.s!='menu')ev('pause')});$('#mp').addEventListener('click',()=>ev('map'));$('#mu').addEventListener('click',()=>ev('mute'));
+let wl;const wake=async()=>{try{wl=await navigator.wakeLock?.request('screen')}catch(e){}};document.addEventListener('visibilitychange',()=>{if(!document.hidden)wake();else{S.x=S.y=S.b=0;flush()}});
+$('#go').addEventListener('click',async()=>{code=$('#code').value.replace(/\D/g,'');if(code.length!=4){$('#js').textContent='צריך קוד בן 4 ספרות, כמו שמופיע על המסך';return}$('#join').hidden=true;connect();wake();try{await document.documentElement.requestFullscreen();await screen.orientation.lock('landscape')}catch(e){}});
+document.addEventListener('contextmenu',e=>e.preventDefault())}
+</script></body></html>

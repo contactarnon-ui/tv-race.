@@ -3,7 +3,9 @@ import { DurableObject } from "cloudflare:workers";
 // One Room per 4-digit code: relays messages between the TV and the phone.
 export class Room extends DurableObject {
   async fetch(request) {
-    const role = new URL(request.url).searchParams.get("role");
+    const query = new URL(request.url).searchParams;
+    const role = query.get("role");
+    if (query.get("game") === "namal") return this.fetchTwo(query, role);
     const [client, server] = Object.values(new WebSocketPair());
     const tvs = this.ctx.getWebSockets("tv");
 
@@ -30,17 +32,55 @@ export class Room extends DurableObject {
     return new Response(null, { status: 101, webSocket: client });
   }
 
+  // "namal": two phones in one room. Each phone keeps its player number (1 or 2) when it reconnects.
+  fetchTwo(query, role) {
+    const [client, server] = Object.values(new WebSocketPair());
+    const tvs = this.live("tv");
+    if (role === "tv") {
+      for (const old of tvs) { try { old.close(4000, "replaced"); } catch (e) {} }
+      this.ctx.acceptWebSocket(server, ["tv", "two"]);
+      for (const n of [1, 2]) if (this.live("p" + n).length) server.send(JSON.stringify({ t: "join", n }));
+      this.toAll("pad", JSON.stringify({ t: "tvback" }));
+    } else {
+      const id = "id-" + (query.get("id") || "").replace(/\W/g, "").slice(0, 20);
+      const refuse = (t, code) => { server.accept(); server.send(JSON.stringify({ t })); server.close(code, t); };
+      const mine = this.live(id)[0];
+      let n = mine ? (this.ctx.getTags(mine).includes("p2") ? 2 : 1) : [1, 2].find(k => !this.live("p" + k).length);
+      if (!tvs.length) refuse("notv", 4004);
+      else if (!n) refuse("full", 4005);
+      else {
+        if (mine) { try { mine.close(4000, "replaced"); } catch (e) {} }
+        this.ctx.acceptWebSocket(server, ["pad", "two", "p" + n, id]);
+        server.send(JSON.stringify({ t: "you", n }));
+        this.toAll("tv", JSON.stringify({ t: "join", n }));
+      }
+    }
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  live(tag) { return this.ctx.getWebSockets(tag).filter(w => w.readyState === 1); }
+
   toAll(tag, msg) {
     for (const ws of this.ctx.getWebSockets(tag)) { try { ws.send(msg); } catch (e) {} }
   }
 
   webSocketMessage(ws, msg) {
-    const isTv = this.ctx.getTags(ws).includes("tv");
+    const tags = this.ctx.getTags(ws), isTv = tags.includes("tv");
+    if (tags.includes("two") && !isTv && typeof msg === "string" && msg[0] === "{" && msg.length < 400) {
+      if (msg.length > 2) this.toAll("tv", '{"n":' + (tags.includes("p2") ? 2 : 1) + "," + msg.slice(1));
+      return;
+    }
     this.toAll(isTv ? "pad" : "tv", msg);
   }
 
   webSocketClose(ws) {
     const isTv = this.ctx.getTags(ws).includes("tv");
+    const tags = this.ctx.getTags(ws);
+    if (tags.includes("two") && !isTv) {
+      const n = tags.includes("p2") ? 2 : 1;
+      if (!this.live("p" + n).some(p => p !== ws)) this.toAll("tv", JSON.stringify({ t: "leave", n }));
+      return;
+    }
     if (isTv) {
       if (this.ctx.getWebSockets("tv").filter(t => t !== ws).length === 0)
         this.toAll("pad", JSON.stringify({ t: "tvgone" }));
@@ -59,7 +99,7 @@ export default {
       if (request.headers.get("Upgrade") !== "websocket") return new Response("Expected WebSocket", { status: 426 });
       const room = url.searchParams.get("room") || "";
       if (!/^\d{4}$/.test(room)) return new Response("Bad room", { status: 400 });
-      return env.ROOM.get(env.ROOM.idFromName(room)).fetch(request);
+      return env.ROOM.get(env.ROOM.idFromName((url.searchParams.get("game") === "namal" ? "namal-" : "") + room)).fetch(request);
     }
     return env.ASSETS.fetch(request);
   },
