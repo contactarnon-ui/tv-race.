@@ -2,6 +2,12 @@ import { DurableObject } from "cloudflare:workers";
 
 // One Room per 4-digit code: relays messages between the TV and the phone.
 export class Room extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    // answers "ping" by itself, so both sides can tell a live connection from a dead one
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+  }
+
   async fetch(request) {
     const query = new URL(request.url).searchParams;
     const role = query.get("role");
@@ -66,6 +72,7 @@ export class Room extends DurableObject {
 
   webSocketMessage(ws, msg) {
     const tags = this.ctx.getTags(ws), isTv = tags.includes("tv");
+    if (msg === "ping") { ws.send("pong"); return; }
     if (tags.includes("two") && !isTv && typeof msg === "string" && msg[0] === "{" && msg.length < 400) {
       if (msg.length > 2) this.toAll("tv", '{"n":' + (tags.includes("p2") ? 2 : 1) + "," + msg.slice(1));
       return;
@@ -76,6 +83,7 @@ export class Room extends DurableObject {
   webSocketClose(ws) {
     const isTv = this.ctx.getTags(ws).includes("tv");
     const tags = this.ctx.getTags(ws);
+    if (tags.includes("two")) { try { ws.close(1000, "bye"); } catch (e) {} }
     if (tags.includes("two") && !isTv) {
       const n = tags.includes("p2") ? 2 : 1;
       if (!this.live("p" + n).some(p => p !== ws)) this.toAll("tv", JSON.stringify({ t: "leave", n }));

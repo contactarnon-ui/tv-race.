@@ -29,11 +29,15 @@ try{id=localStorage.getItem('namal-pad')}catch(e){}if(!id){id=Math.random().toSt
 if(q.get('id'))id=q.get('id').replace(/\W/g,'').slice(0,20);
 $('#code').value=code;if(code.length==4)$('#code').hidden=true;
 const S={x:0,y:0,lx:0,ly:0,b:0},send=o=>{if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))},ev=(k,v)=>{send({t:'e',k,v});navigator.vibrate?.(12)},who=t=>$('#who').textContent=t;
-function connect(){if(dead)return;who('מתחבר…');ws=new WebSocket((location.protocol=='https:'?'wss://':'ws://')+location.host+'/ws?game=namal&role=pad&room='+code+'&id='+id);
- ws.onmessage=e=>{let d;try{d=JSON.parse(e.data)}catch(_){return}if(d.t=='you'){me=d.n;document.documentElement.style.setProperty('--c',me==2?'#3fd0e6':'#ffb43a');document.body.style.setProperty('--c',me==2?'#3fd0e6':'#ffb43a');who('שחקן '+me);return}
-  if(d.t=='full'){who('כבר מחוברים שני שלטים');dead=true;return}if(d.t=='notv'){who('לא נמצא מסך עם הקוד '+code);return}if(d.t=='tvgone'){who('המסך התנתק, מחכה…');return}if(d.t=='tvback'){who('שחקן '+me);return}
-  if(d.n&&d.n!==me)return;if(d.t=='bz')navigator.vibrate?.(d.ms||80);if(d.t=='st')show(d)};
- ws.onclose=e=>{if(dead)return;if(e.code===4000){who('השלט נפתח בחלון אחר');dead=true;return}if(e.code!==4004)who('מנותק, מתחבר שוב…');setTimeout(connect,e.code===4004?2500:1200)}}
+let seen=0,stAt=0,re=0;const again=t=>{clearTimeout(re);re=setTimeout(connect,t)};
+function drop(){const w=ws;ws=null;if(w){w.onmessage=w.onclose=null;try{w.close()}catch(e){}}who('מתחבר מחדש…');again(200)}
+// no answer from the server for 5 s, or no word from the screen for 7 s: connect again
+setInterval(()=>{if(dead||!ws)return;const n=Date.now();/* stuck while opening or closing */if(ws.readyState!==1){if(n-seen>4000)drop();return}if(n-seen>5000||stAt&&n-stAt>7000){drop();return}ws.send('ping')},1000);
+function connect(){if(dead)return;who('מתחבר…');seen=Date.now();stAt=0;const w=ws=new WebSocket((location.protocol=='https:'?'wss://':'ws://')+location.host+'/ws?game=namal&role=pad&room='+code+'&id='+id);
+ w.onmessage=e=>{seen=Date.now();if(e.data==='pong')return;let d;try{d=JSON.parse(e.data)}catch(_){return}if(d.t=='you'){me=d.n;document.documentElement.style.setProperty('--c',me==2?'#3fd0e6':'#ffb43a');document.body.style.setProperty('--c',me==2?'#3fd0e6':'#ffb43a');who('שחקן '+me);return}
+  if(d.t=='full'){who('כבר מחוברים שני שלטים');dead=true;return}if(d.t=='notv'){who('לא נמצא מסך עם הקוד '+code);return}if(d.t=='tvgone'){stAt=0;who('המסך התנתק, מחכה…');return}if(d.t=='tvback'){who('שחקן '+me);return}
+  if(d.n&&d.n!==me)return;if(d.t=='bz')navigator.vibrate?.(d.ms||80);if(d.t=='st'){stAt=seen;if(me)who('שחקן '+me);show(d)}};
+ w.onclose=e=>{if(dead||ws!==w)return;if(e.code===4000){who('השלט נפתח בחלון אחר');dead=true;return}if(e.code!==4004)who('מנותק, מתחבר שוב…');again(e.code===4004?2500:900)}}
 // layouts: rows of three, bottom right is under the thumb. [label, bit or event, class]
 const L={foot:g=>[['נשק','next'],[g?'טעינה':'ריצה',g?'reload':64],['רכב','enter','car'],['כיוון',2],['קפיצה',4],[g?'ירי':'מכות',1,'m']],
  car:()=>[['צופר',32],null,['יציאה','enter'],['בלם יד',4],['בלם',16],['גז',8,'m']],boat:()=>[null,null,['ירידה','enter'],null,['אחורה',16],['גז',8,'m']],pass:()=>[null,null,['יציאה','enter']],swim:()=>[null,null,['סירה','enter','car'],null,null,['מהר',64,'m']],map:()=>[['+','zoom+','m'],['−','zoom-'],['סגור','map']],down:()=>[],menu:()=>[]};
@@ -46,10 +50,10 @@ function hook(e,a){e.addEventListener('pointerdown',v=>{v.preventDefault();e.set
 {const s=$('#stick'),k=s.firstChild;let pid=null;const mv=v=>{const r=s.getBoundingClientRect(),R=r.width*.38;let x=(v.clientX-r.left-r.width/2)/R,y=(v.clientY-r.top-r.height/2)/R;const l=Math.hypot(x,y);if(l>1){x/=l;y/=l}k.style.transform=`translate(${x*R}px,${y*R}px)`;const z=l<.12?0:1;S.x=x*z;S.y=y*z};s.addEventListener('pointerdown',v=>{pid=v.pointerId;s.setPointerCapture(pid);mv(v)});s.addEventListener('pointermove',v=>{if(v.pointerId===pid)mv(v)});for(const t of['pointerup','pointercancel'])s.addEventListener(t,v=>{if(v.pointerId===pid){pid=null;S.x=S.y=0;k.style.transform='';flush()}})}
 // look
 {const l=$('#look'),P=new Map();l.addEventListener('pointerdown',v=>{l.setPointerCapture(v.pointerId);P.set(v.pointerId,[v.clientX,v.clientY])});l.addEventListener('pointermove',v=>{const o=P.get(v.pointerId);if(!o)return;S.lx+=v.clientX-o[0];S.ly+=v.clientY-o[1];P.set(v.pointerId,[v.clientX,v.clientY])});for(const t of['pointerup','pointercancel'])l.addEventListener(t,v=>P.delete(v.pointerId))}
-let last='',lt=0;function flush(){const m={t:'i',x:+S.x.toFixed(2),y:+S.y.toFixed(2),lx:Math.round(S.lx),ly:Math.round(S.ly),b:S.b},k=JSON.stringify(m),n=Date.now();if(k!==last||n-lt>1500){last=k;lt=n;send(m)}}setInterval(flush,33);
+let last='',lt=0;function flush(){const m={t:'i',x:+S.x.toFixed(2),y:+S.y.toFixed(2),lx:Math.round(S.lx),ly:Math.round(S.ly),b:S.b},k=JSON.stringify(m),n=Date.now();if((k!==last||n-lt>1000)&&!(ws&&ws.bufferedAmount>3000)){last=k;lt=n;send(m)}}setInterval(flush,45);
 document.querySelectorAll('[data-e]').forEach(b=>b.addEventListener('click',()=>{ev(b.dataset.e);if(b.dataset.e=='exit')setTimeout(()=>location.href='/?c='+code,150)}));
 $('#pz').addEventListener('click',()=>{if(st&&st.s!='menu')ev('pause')});$('#mp').addEventListener('click',()=>ev('map'));$('#mu').addEventListener('click',()=>ev('mute'));
-let wl;const wake=async()=>{try{wl=await navigator.wakeLock?.request('screen')}catch(e){}};document.addEventListener('visibilitychange',()=>{if(!document.hidden)wake();else{S.x=S.y=S.b=0;flush()}});
+let wl;const wake=async()=>{try{wl=await navigator.wakeLock?.request('screen')}catch(e){}};document.addEventListener('visibilitychange',()=>{if(!document.hidden){wake();if(ws&&ws.readyState>1)again(50)}else{S.x=S.y=S.b=0;flush()}});
 $('#go').addEventListener('click',async()=>{code=$('#code').value.replace(/\D/g,'');if(code.length!=4){$('#js').textContent='צריך קוד בן 4 ספרות, כמו שמופיע על המסך';return}$('#join').hidden=true;connect();wake();try{await document.documentElement.requestFullscreen();await screen.orientation.lock('landscape')}catch(e){}});
 document.addEventListener('contextmenu',e=>e.preventDefault())}
 </script></body></html>
