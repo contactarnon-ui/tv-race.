@@ -17,6 +17,7 @@ button{font:500 16px/1.2 inherit;font-family:inherit;color:inherit;cursor:pointe
 #go{min-height:58px;border-radius:10px;background:#ffb43a;color:#161003;font-size:22px;font-weight:700}button:focus-visible{outline:3px solid #3fd0e6;outline-offset:2px}
 dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:3px 14px;font-size:15px}dt{color:#ffb43a;font-weight:500}dd{margin:0;color:#dfe2de}#keys2 dt{color:#3fd0e6}small{color:#a6aeab;font-size:13px}
 #remote{width:min(300px,100%);justify-items:center;text-align:center;margin:auto!important;background:rgba(10,15,16,.82);border-radius:16px;padding:20px;gap:10px!important}#remote h2{margin:0;font-size:24px}#rqr{background:#fff;border-radius:10px;padding:6px;width:210px;height:210px}#rqr svg{width:100%;height:100%;display:block}#rcode{font-size:34px;font-weight:900;letter-spacing:.12em;color:#ffb43a}#rinfo{min-height:3em}
+#meter{position:fixed;left:14px;bottom:14px;z-index:3;pointer-events:none;direction:rtl;background:rgba(10,15,16,.78);color:#dfe5e2;border-radius:8px;padding:8px 12px;font:500 14px/1.55 Rubik,Arial,sans-serif;min-width:230px}#meter[hidden]{display:none}#meter div{display:flex;justify-content:space-between;gap:18px}#meter b{color:#fff;font-variant-numeric:tabular-nums}#meter .ok{color:#8fe06a}#meter .mid{color:#ffb43a}#meter .bad{color:#ff6a4e}@media(pointer:coarse){#meter{bottom:auto;top:calc(50% + 8px);left:8px;font-size:11px;min-width:0;padding:5px 8px}}
 @media(pointer:coarse){.desk2{display:none}}@media(pointer:coarse) and (max-width:900px){#remote{display:none!important}}@media(max-width:760px){#menu{flex-wrap:wrap}}
 #touch button{position:fixed;width:62px;height:62px;border-radius:50%;background:rgba(14,20,21,.5);border:2px solid rgba(255,255,255,.45);color:#fff;font-size:14px;font-weight:500;touch-action:none;user-select:none;display:none;padding:0;z-index:2}body.play #touch button{display:block}#touch button.on,#touch button:active{background:rgba(255,180,58,.75);color:#111}
 #touch .fire{right:22px;bottom:92px;width:78px!important;height:78px!important}#touch .aim{right:112px;bottom:70px}#touch .jump{right:30px;bottom:18px}#touch .enter{right:112px;bottom:142px}#touch .next{right:30px;bottom:182px}#touch .pause{right:10px;top:8px;width:42px!important;height:42px!important;font-size:12px!important}
@@ -30,11 +31,13 @@ dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:3px 14px;font-size:1
 @media(max-width:700px){#menu{background:rgba(10,15,16,.74)}}@media(prefers-reduced-motion:reduce){#bar i{transition:none}}
 </style></head><body>
 <canvas id="c"></canvas><canvas id="hud"></canvas>
+<div id="meter" hidden></div>
 <div id="load"><h1>נמל כפול</h1><div id="bar"><i></i></div><div id="ltxt">טוען…</div></div>
 <main id="menu" hidden><div><h1>נמל כפול</h1><p>עיר נמל אחת, שני שחקנים, כל הרחובות פתוחים.</p>
 <fieldset><legend>שחקן 2</legend><button data-o="p2" data-v="partner">מחשב – שותף</button><button data-o="p2" data-v="rival">מחשב – יריב</button><button data-o="p2" data-v="human">חבר לידי</button></fieldset>
 <fieldset><legend>חלוקת המסך</legend><button data-o="split" data-v="h">למעלה ולמטה</button><button data-o="split" data-v="v">זה לצד זה</button></fieldset>
 <fieldset><legend>שעה</legend><button data-o="tm" data-v="cycle">יום ולילה מתחלפים</button><button data-o="tm" data-v="day">יום</button><button data-o="tm" data-v="sunset">שקיעה</button><button data-o="tm" data-v="night">לילה</button></fieldset><fieldset class="desk2"><legend>מסך</legend><button data-o="big" data-v="pc">מחשב</button><button data-o="big" data-v="tv">טלוויזיה</button></fieldset><fieldset class="desk2"><legend>תמונות בשנייה</legend><button data-o="fps" data-v="30">30 – חד ומפורט</button><button data-o="fps" data-v="60">60 – תנועה חלקה</button></fieldset><fieldset><legend>גרפיקה</legend><button data-o="q" data-v="high">גבוהה</button><button data-o="q" data-v="low">מהירה</button></fieldset>
+<fieldset><legend>מד ביצועים</legend><button data-o="meter" data-v="on">מוצג</button><button data-o="meter" data-v="off">כבוי</button></fieldset>
 <fieldset><legend>דם ופצעים</legend><button data-o="blood" data-v="on">מוצג</button><button data-o="blood" data-v="off">כבוי</button></fieldset>
 <button id="go">יוצאים לרחוב</button>
 <dl class="desk"></dl>
@@ -6134,9 +6137,17 @@ const ghR=()=>G.players.some(p=>p.weapon!='fist'&&p.st=='foot')?78:46;
  Ped.prototype.read=function(dt){if(((G.fr2+(this.gi??=Math.random()*8|0))&7)==0||this.dn_==null)this.dn_=nearP(this.pos.x,this.pos.z);if(!this.gho)rd.call(this,dt)};
  const kn=Ped.prototype.knock;Ped.prototype.knock=function(...a){if(this.gho)wake(this);kn.apply(this,a)}}
 
+// ---- the meter: what the screen really gets, once a second
+const MT={g:[],w:[],m:[],t:0};
+function gpuName(){try{const gl=G.r.getContext(),x=gl.getExtension('WEBGL_debug_renderer_info');let n=String(gl.getParameter(x?x.UNMASKED_RENDERER_WEBGL:gl.RENDERER));const m=n.match(/(Radeon[^,()]*|Intel[^,]*?(?:Graphics|HD|Iris)[^,()]*|GeForce[^,()]*|Apple M\d[^,()]*|Adreno[^,]*|Mali[^,()]*|SwiftShader)/i);return(m?m[1]:n).replace(/\(R\)|\(TM\)|OpenGL Engine|Direct3D.*/gi,'').trim().slice(0,38)}catch(e){return''}}
+function meter(gap,work){const el=document.querySelector('#meter'),on=OPT.meter=='on'&&G.run&&gap;if(!on){if(!el.hidden)el.hidden=true;MT.g.length=MT.w.length=MT.t=0;if(!G.run)MT.m.length=0;return}
+  MT.g.push(gap);MT.w.push(work);if((MT.t+=gap)<1000)return;const n=MT.g.length,fps=n*1000/MT.t,worst=Math.max(...MT.g),wk=MT.w.reduce((a,b)=>a+b,0)/n,c=G.r.domElement,want=HALF()?30:60;MT.m.push(fps);if(MT.m.length>60)MT.m.shift();const avg=MT.m.reduce((a,b)=>a+b,0)/MT.m.length;MT.g.length=MT.w.length=MT.t=0;
+  const row=(a,b,k='')=>`<div><span>${a}</span><b dir="ltr" class="${k}">${b}</b></div>`,r=fps/want;el.hidden=false;
+  el.innerHTML=row('תמונות בשנייה',Math.round(fps)+' / '+want,r>.93?'ok':r>.75?'mid':'bad')+row('ממוצע בדקה',Math.round(avg))+row('עצירה הכי ארוכה',Math.round(worst)+' ms')+row('חדות',c.width+'×'+c.height+' · '+Math.round((G.scaleQ||1)*100)+'%')+row('מעבד',Math.round(wk)+' ms')+row('כרטיס גרפי',MT.n??=gpuName())}
+
 // ===== Game: world step, spawning, weapons hits, split screen, HUD, input, menu =====
 const TV=/\bTV\b|BRAVIA|AFT[A-Z]|GoogleTV|SmartTV|Tizen|Web0S/i.test(navigator.userAgent)||/[?&]tv=1/.test(location.search),TOUCH=!TV&&matchMedia('(pointer:coarse)').matches,HI=!TOUCH&&!TV;
-const OPT={p2:'partner',split:'h',tm:'cycle',q:HI?'high':'low',mute:false,blood:'on',big:'pc',fps:'60'};try{Object.assign(OPT,JSON.parse(localStorage.getItem('namal-kaful')||'{}'))}catch(e){}if(/[?&]big=1/.test(location.search)){OPT.big='tv';OPT.fps='30';OPT.q='high'}
+const OPT={p2:'partner',split:'h',tm:'cycle',q:HI?'high':'low',mute:false,blood:'on',big:'pc',fps:'60',meter:TOUCH?'off':'on'};try{Object.assign(OPT,JSON.parse(localStorage.getItem('namal-kaful')||'{}'))}catch(e){}if(/[?&]big=1/.test(location.search)){OPT.big='tv';OPT.fps='30';OPT.q='high'}
 const $=s=>document.querySelector(s);const G={tag:new Map(),players:[],walkers:[],time:0,run:false,paused:false};window.G=G;
 async function boot(){
   const bar=(u,t)=>{$('#bar i').style.width=u*100+'%';if(t)$('#ltxt').textContent=t;return new Promise(r=>setTimeout(r,0))};
@@ -6318,7 +6329,7 @@ function start(remote){applyP2();G.audio.start();G.run=true;G.started=true;$('#m
 document.addEventListener('click',e=>{const b=e.target.closest('[data-o]');if(b){OPT[b.dataset.o]=b.dataset.v;save();if(b.dataset.o=='tm')setTime(b.dataset.v);if(b.dataset.o=='blood')G.blood?.clear();if(b.dataset.o=='q'||b.dataset.o=='big'||b.dataset.o=='fps'){if(b.dataset.o=='big'){OPT.fps=BIG()?'30':'60';if(BIG())OPT.q='high'}save();G.scaleQ=1;G.det=BIG()?1.3:1;DAY.crowd=1;G.ad=null;resize()}syncMenu()}else if(e.target.id=='go')start()});
 // ---- loop -----------------------------------------------------------------------------------
 let acc=0,ft=16;function tick(dt){if(G.run)input(dt);acc+=dt;if(Math.abs(dt-1/60)<.004)acc=1/60;let n=0;while(acc>=1/60-1e-5&&n<(OPT.q=='high'?3:2)){step(1/60);acc-=1/60;n++}if(n>=2&&acc>1/60)acc=0;animate(dt);const V_=views();if(G.run||G.demoSplit)G.players.forEach((p,i)=>{const q=V_[i]||V_[0];p.camera(dt,q[2]/q[3])});else{const c=G.menuCam??=new THREE.PerspectiveCamera(48,1,.1,1500);G.mt=(G.mt||0)+dt;const p=G.players[0].pos,a=G.mt*.05+2.4;c.position.set(p.x+Math.sin(a)*7.5,2.3,p.z+Math.cos(a)*7.5);const R=G.R,o=V(p.x,1.6,p.z),d=c.position.clone().sub(o),l=d.length();d.divideScalar(l);const h=G.world.castRay(new R.Ray(o,d),l,true,undefined,0xffff0001);if(h)c.position.copy(o).addScaledVector(d,Math.max(1.5,h.timeOfImpact-.3));c.lookAt(p.x,1.5,p.z);c.aspect=CW/CH_;c.updateProjectionMatrix();c.updateMatrixWorld();for(const q of G.players)q.camera(dt,1)}}
-function loop(t){requestAnimationFrame(loop);if(HALF()&&t-G.last<27)return;let dt=Math.min(.05,(t-G.last)/1000);if(HALF()&&Math.abs(dt-1/30)<.005)dt=1/30;G.last=t;rState(t);if(dt<=0||document.hidden||G.map)return;tick(dt);draw();hud();
+function loop(t){requestAnimationFrame(loop);if(HALF()&&t-G.last<27)return;let dt=Math.min(.05,(t-G.last)/1000);if(HALF()&&Math.abs(dt-1/30)<.005)dt=1/30;const gap=t-G.last;G.last=t;rState(t);if(dt<=0||document.hidden||G.map){meter(0);return}const w0=performance.now();tick(dt);draw();hud();meter(gap,performance.now()-w0);
   adapt(dt)}
 bindMouse();bindTouch();bindMap();setMute(!!OPT.mute);$('#mute').addEventListener('click',()=>setMute(!OPT.mute));if(HOSTED){rHost();loadVoices();$('#vlink').hidden=false}for(const t of['pointerdown','keydown'])addEventListener(t,()=>{if(G.run)G.audio.start()});if(TOUCH){$('[data-v=human]').hidden=true;if(OPT.p2=='human')OPT.p2='partner'}boot().catch(e=>{console.error(e);$('#ltxt').textContent='המשחק לא הצליח להיטען בדפדפן הזה: '+e.message});
 
